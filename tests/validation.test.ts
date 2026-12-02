@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  GOAL, TOP, boardToAnswers, buildBoard, emptyBoard, moveCard, orderConcepts, painBand, progressOf, seededOrder, shiftCard, summarizeCards, summarizeConcepts, columnOf, clip, type AnswerRow,
+  GOAL, TOP, defaultSurveyOptions, groupByProfile, optionLines, orderConceptsForSurvey, surveyAnswers, surveyStateFrom, topCards, UFS, boardToAnswers, buildBoard, emptyBoard, moveCard, orderConcepts, painBand, progressOf, seededOrder, shiftCard, summarizeCards, summarizeConcepts, columnOf, clip, type AnswerRow,
 } from "../src/lib/validation";
 import { buildReport } from "../src/lib/validation-report";
 
@@ -129,7 +129,7 @@ describe("relatório em Markdown", () => {
   const cards = [{ id: "a", sort: 1, text: "Paciente identificado errado", roles: "Qualidade", sources: "Etiquetas", active: true }, { id: "b", sort: 2, text: "Sistema fora do ar", roles: "", sources: "", active: true }];
   const concepts = [{ id: "k", sort: 1, cardId: "a", title: "Paciente Seguro", forWhom: "", problem: "", howPoints: "", changes: "", names: ["A", "B"], active: true,
     offers: [{ offerId: "o1", name: "Cibersegurança - Gestão de Endpoints e Ativos", buCode: "CYB", role: "complemento" as const, label: "Gestão de computadores", blurb: "", description: "", active: true, sort: 1 }, { offerId: "o2", name: "Etiquetas", buCode: "LBL", role: "entrada" as const, label: "", blurb: "", description: "", active: true, sort: 0 }] }];
-  const iv = (o: Partial<Parameters<typeof buildReport>[0]["interviews"][number]> = {}) => ({ id: "i1", heldOn: "2026-12-10", role: "Gerente de TI", orgType: "Hospital", orgSize: "", status: "concluida" as const, openNotes: "", quotes: "“fica parado”\nnão sabemos quanto custa", followUp: "Falar com a Qualidade", conductor: "Líder", createdAt: "", ...o });
+  const iv = (o: Partial<Parameters<typeof buildReport>[0]["interviews"][number]> = {}) => ({ id: "i1", heldOn: "2026-12-10", role: "Gerente de TI", orgType: "Hospital", orgSize: "", status: "concluida" as const, openNotes: "", quotes: "“fica parado”\nnão sabemos quanto custa", followUp: "Falar com a Qualidade", conductor: "Líder", createdAt: "", source: "entrevista" as const, surveyId: null, region: "", ...o });
   const stats = (n: number) => ({
     cardStats: summarizeCards(["a", "b"], [{ interviewId: "i1", ...ans("a", "acontece", 1, "toda semana") }, { interviewId: "i1", ...ans("b", "nao_acontece") }], new Set(["i1"])).slice(0, n),
     conceptStats: summarizeConcepts(["k"], [{ interviewId: "i1", conceptId: "k", makesSense: "sim", buyMode: "partes", sameDecider: "diferentes", buyer: "TI", barrier: "", missing: "", preferredName: "B", ownName: "Paciente certo" }], new Set(["i1"]),
@@ -157,5 +157,101 @@ describe("relatório em Markdown", () => {
     const md = buildReport({ segmentName: "Saúde", generatedOn: "10/12/2026", interviews: [], cards, concepts, cardStats: [], conceptStats: [] });
     expect(md).toContain("Nenhuma entrevista concluída ainda.");
     expect(md).not.toContain("| Cartão |");
+  });
+});
+
+
+describe("pesquisa por link", () => {
+  it("guarda a ordem só das até 3 escolhidas; o resto de “acontece” fica sem posição", () => {
+    const positions = { a: "acontece", b: "acontece", c: "nao_acontece", d: "acontece", e: "acontece" } as const;
+    const out = surveyAnswers(positions, ["d", "a", "c", "b", "e"], { a: "toda semana" });
+    const by = Object.fromEntries(out.map((x) => [x.cardId, x]));
+    expect(by.d.rank).toBe(1);
+    expect(by.a).toMatchObject({ rank: 2, comment: "toda semana" });
+    expect(by.c.rank).toBeNull(); // quem não acontece nunca tem posição, mesmo se estava na lista
+    expect(by.b.rank).toBe(3); // c não acontece e é ignorada: b fica com a 3ª posição
+    expect(by.e.rank).toBeNull(); // passou do limite de TOP: continua “acontece”, sem posição
+    expect(out.filter((x) => x.rank !== null).length).toBeLessThanOrEqual(TOP);
+    // a posição some se o cartão deixou de “acontecer”
+    expect(surveyAnswers({ a: "nao_sei" }, ["a"]).find((x) => x.cardId === "a")?.rank).toBeNull();
+    // repetidos não ocupam duas posições
+    expect(surveyAnswers({ a: "acontece", b: "acontece" }, ["a", "a", "b"]).map((x) => x.rank)).toEqual([1, 2]);
+  });
+
+  it("devolve ao estado de tela o que foi gravado", () => {
+    const st = surveyStateFrom([ans("a", "acontece", 2, "x"), ans("b", "acontece", 1), ans("c", "nao_sei"), ans("d", "acontece")]);
+    expect(st.picks).toEqual(["b", "a"]);
+    expect(st.positions).toEqual({ a: "acontece", b: "acontece", c: "nao_sei", d: "acontece" });
+    expect(st.comments).toEqual({ a: "x" });
+  });
+
+  const concepts = [
+    { id: "k1", cardId: "a", sort: 1 }, { id: "k2", cardId: "b", sort: 2 }, { id: "k3", cardId: "c", sort: 3 },
+    { id: "k4", cardId: null, sort: 4 }, { id: "k5", cardId: "d", sort: 5 }, { id: "k6", cardId: "e", sort: 6 },
+  ];
+  const positions = { a: "acontece", b: "acontece", c: "nao_acontece", d: "acontece", e: "nao_sei" } as const;
+
+  it("mostra todas as combinações; as ligadas ao que mais pesa vêm primeiro, depois as que acontecem, e as demais por último", () => {
+    const o = orderConceptsForSurvey(concepts, positions, ["b", "a"], "resp-1");
+    expect(o.map((c) => c.id).slice(0, 2)).toEqual(["k2", "k1"]); // na ordem das escolhas
+    expect(o.slice(0, 2).every((c) => c.suggested)).toBe(true);
+    expect(o[2].id).toBe("k5"); // “acontece”, mas não está entre as que mais pesam
+    expect(o[2].suggested).toBe(false);
+    expect(o).toHaveLength(concepts.length);
+    expect(new Set(o.map((c) => c.id)).size).toBe(concepts.length);
+    expect(o.slice(3).map((c) => c.id).sort()).toEqual(["k3", "k4", "k6"]);
+  });
+
+  it("a cauda muda de uma resposta para outra, mas é a mesma para a mesma resposta", () => {
+    const tails = new Set<string>();
+    for (let i = 0; i < 30; i++) tails.add(orderConceptsForSurvey(concepts, positions, ["b"], `resp-${i}`).slice(-3).map((c) => c.id).join());
+    expect(tails.size).toBeGreaterThan(1); // ninguém fica sempre por último
+    const again = (s: string) => orderConceptsForSurvey(concepts, positions, ["b"], s).map((c) => c.id).join();
+    expect(again("resp-7")).toBe(again("resp-7"));
+  });
+
+  it("cruza por perfil, junta quem não informou e ordena pelo maior grupo", () => {
+    const iv = [
+      { id: "1", orgType: "Hospital", orgSize: "", region: "SP" }, { id: "2", orgType: " Hospital ", orgSize: "", region: "" },
+      { id: "3", orgType: "Clínica", orgSize: "", region: "SP" },
+    ];
+    const answers = [
+      { interviewId: "1", ...ans("a", "acontece", 1) }, { interviewId: "2", ...ans("a", "acontece", 2) }, { interviewId: "3", ...ans("a", "nao_acontece") },
+      { interviewId: "3", ...ans("b", "acontece", 1) },
+    ];
+    const g = groupByProfile(iv, "orgType", ["a", "b"], answers);
+    expect(g.map((x) => [x.key, x.interviewIds.length])).toEqual([["Hospital", 2], ["Clínica", 1]]);
+    expect(g[0].cards.find((c) => c.cardId === "a")).toMatchObject({ acontece: 2, top: 2 });
+    expect(topCards(g[0].cards).map((c) => c.cardId)).toEqual(["a"]);
+    expect(topCards(g[1].cards).map((c) => c.cardId)).toEqual(["b"]);
+    expect(groupByProfile(iv, "orgSize", ["a"], answers).map((x) => x.key)).toEqual(["Não informado"]);
+    expect(groupByProfile(iv, "region", ["a"], answers).map((x) => [x.key, x.interviewIds.length])).toEqual([["SP", 2], ["Não informado", 1]]);
+  });
+
+  it("sugere opções por segmento, aceita só linhas limpas e sem repetição, e conhece os estados", () => {
+    expect(defaultSurveyOptions("Saúde").orgTypes).toContain("Hospital");
+    expect(defaultSurveyOptions("Varejo (inclui Atacado)").orgTypes).toContain("Supermercado ou alimentar");
+    expect(defaultSurveyOptions("Governo").orgSizes).toContain("Até 100 servidores");
+    expect(defaultSurveyOptions("Educação").orgTypes).toContain("Outro");
+    expect(optionLines(" Hospital \n\nClínica\nHospital\n")).toEqual(["Hospital", "Clínica"]);
+    expect(optionLines("a\nb\nc", 2)).toEqual(["a", "b"]);
+    expect(UFS).toHaveLength(27);
+  });
+
+  it("o relatório separa a pesquisa, cruza por perfil e lista as dores que faltaram", () => {
+    const cards = [{ id: "a", sort: 1, text: "Paciente identificado errado", roles: "", sources: "", active: true }];
+    const mk = (id: string, orgType: string, openNotes = "") => ({ id, heldOn: "2026-12-10", role: "Gerente", orgType, orgSize: "", status: "concluida" as const, openNotes, quotes: "", followUp: "", conductor: "", createdAt: "", source: "pesquisa" as const, surveyId: "s", region: "" });
+    const ivs = [mk("1", "Hospital", "Falta de visibilidade dos leitos"), mk("2", "Clínica")];
+    const answers = [{ interviewId: "1", ...ans("a", "acontece", 1) }, { interviewId: "2", ...ans("a", "nao_acontece") }];
+    const md = buildReport({
+      segmentName: "Saúde", generatedOn: "10/12/2026", interviews: ivs, cards, concepts: [], origem: "pesquisa",
+      cardStats: summarizeCards(["a"], answers, new Set(["1", "2"])), conceptStats: [], profiles: [{ title: "Por tipo de instituição", groups: groupByProfile(ivs, "orgType", ["a"], answers) }],
+    });
+    expect(md).toContain("2 respostas enviadas");
+    expect(md).toContain("## Por tipo de instituição");
+    expect(md).toContain("| Hospital | 1 | Paciente identificado errado (1 · 1/1) |");
+    expect(md).toContain("Grupos com poucas respostas");
+    expect(md).toContain("## Dores que não estavam nos cartões");
+    expect(md).toContain("Falta de visibilidade dos leitos (Gerente, Hospital)");
   });
 });

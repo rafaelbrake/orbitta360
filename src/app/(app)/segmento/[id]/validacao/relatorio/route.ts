@@ -1,21 +1,29 @@
 import { requireSegmentAccess } from "@/lib/segment-data";
-import { summarizeCards, summarizeConcepts } from "@/lib/validation";
+import { groupByProfile, summarizeCards, summarizeConcepts } from "@/lib/validation";
 import { loadAnswers, loadCards, loadConcepts, loadInterviews, loadOfferReactions, loadReactions } from "@/lib/validation-data";
 import { buildReport } from "@/lib/validation-report";
 
 /** Relatório da validação do segmento em Markdown (só entrevistas concluídas, sem nome de cliente). */
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { supabase, config, segment } = await requireSegmentAccess(id);
   const [cards, concepts, all] = await Promise.all([loadCards(supabase, id), loadConcepts(supabase, id, new Map(config.bus.map((b) => [b.id, b.code]))), loadInterviews(supabase, id)]);
-  const interviews = all.filter((i) => i.status === "concluida");
+  const o = new URL(req.url).searchParams.get("origem");
+  const origem = o === "pesquisa" || o === "todas" ? o : "entrevistas";
+  const interviews = all.filter((i) => i.status === "concluida" && (origem === "todas" || i.source === (origem === "pesquisa" ? "pesquisa" : "entrevista")));
   const ids = interviews.map((i) => i.id);
   const [answers, reactions, offerReactions] = await Promise.all([loadAnswers(supabase, ids), loadReactions(supabase, ids), loadOfferReactions(supabase, ids)]);
   const set = new Set(ids);
   const body = buildReport({
     segmentName: segment.name, generatedOn: new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo" }).format(new Date()),
-    interviews, cards, concepts, cardStats: summarizeCards(cards.map((c) => c.id), answers, set), conceptStats: summarizeConcepts(concepts.map((c) => c.id), reactions, set, offerReactions),
+    interviews, cards, concepts, origem,
+    profiles: [
+      { title: "Por tipo de instituição", groups: groupByProfile(interviews, "orgType", cards.map((c) => c.id), answers) },
+      { title: "Por porte", groups: groupByProfile(interviews, "orgSize", cards.map((c) => c.id), answers) },
+      { title: "Por estado", groups: groupByProfile(interviews, "region", cards.map((c) => c.id), answers) },
+    ],
+    cardStats: summarizeCards(cards.map((c) => c.id), answers, set), conceptStats: summarizeConcepts(concepts.map((c) => c.id), reactions, set, offerReactions),
   });
   const slug = segment.name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return new Response(body, { headers: { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="validacao-${slug}.md"`, "Cache-Control": "no-store" } });
+  return new Response(body, { headers: { "Content-Type": "text/markdown; charset=utf-8", "Content-Disposition": `attachment; filename="validacao-${slug}${origem === "entrevistas" ? "" : `-${origem}`}.md"`, "Cache-Control": "no-store" } });
 }

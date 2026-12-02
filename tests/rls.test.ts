@@ -86,6 +86,7 @@ beforeAll(async () => {
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0020_client_validation.sql"), "utf8"));
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0021_validation_concept_offers.sql"), "utf8"));
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0022_validation_delete_unused.sql"), "utf8"));
+  await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0023_client_survey.sql"), "utf8"));
 
   for (const b of bus) {
     const r = await sup<{ id: string }>("insert into bus (code,name,sort) values ($1,$2,$3) returning id", [b.code, b.name, b.sort]);
@@ -1682,5 +1683,76 @@ describe("excluir cartões e combinações que ninguém usou (migration 0022)", 
     expect(await sup("select 1 from validation_cards where id=$1", [cardV])).toHaveLength(1);
     expect(await as(ID.diretor2, "delete from validation_cards where id=$1 returning 1", [cardV])).toHaveLength(1);
     expect(await as(ID.admin, "delete from validation_concepts where id=$1 returning 1", [conceptV])).toHaveLength(1);
+  });
+});
+
+describe("pesquisa por link (migration 0023)", () => {
+  const saude = () => segId["Saúde"];
+  const varejo = () => segId["Varejo (inclui Atacado)"];
+  let survey: string, token: string, surveyV: string, response: string;
+
+  it("o líder e a Diretoria criam campanhas do próprio segmento; o token nasce sozinho, com 32 caracteres", async () => {
+    await sup("delete from segment_leaders where segment_id in ($1,$2)", [saude(), varejo()]);
+    await sup("insert into segment_leaders values ($1,$2)", [saude(), ID.diretor]);
+    await sup("insert into segment_leaders values ($1,$2)", [varejo(), ID.diretor2]);
+    const r = await as<{ id: string; token: string; status: string; updated_by: string }>(ID.diretor, "insert into validation_surveys (segment_id,label,org_types) values ($1,'Grupo de hospitais','Hospital\nClínica') returning id,token,status,updated_by", [saude()]);
+    survey = r[0].id; token = r[0].token;
+    expect(token).toMatch(/^[0-9a-f]{32}$/);
+    expect(r[0]).toMatchObject({ status: "aberta", updated_by: ID.diretor });
+    surveyV = (await as<{ id: string }>(ID.admin, "insert into validation_surveys (segment_id,label) values ($1,'Varejo') returning id", [varejo()]))[0].id;
+    await fails(ID.diretor, "insert into validation_surveys (segment_id,label) values ($1,'invasor')", [varejo()]);
+    await fails(ID.diretor, "insert into validation_surveys (segment_id,label) values ($1,'   ')", [saude()]);
+    await fails(ID.diretor, "update validation_surveys set status='talvez' where id=$1", [survey]);
+  });
+
+  it("quem não lidera o segmento não enxerga nem altera a campanha; ninguém apaga campanha", async () => {
+    expect(await as(ID.diretor2, "select 1 from validation_surveys where id=$1", [survey])).toHaveLength(0);
+    expect(await as(ID.diretor2, "update validation_surveys set status='encerrada' where id=$1 returning 1", [survey])).toHaveLength(0);
+    expect(await as(ID.headPRT, "select 1 from validation_surveys")).toHaveLength(0);
+    await fails(ID.diretor, "delete from validation_surveys where id=$1", [survey]);
+    await fails(ID.admin, "delete from validation_surveys where id=$1", [survey]);
+    expect(await as(ID.diretor, "update validation_surveys set status='encerrada' where id=$1 returning status", [survey])).toHaveLength(1);
+    await as(ID.diretor, "update validation_surveys set status='aberta' where id=$1", [survey]);
+  });
+
+  it("a resposta da pesquisa é uma entrevista com origem e campanha; origem e campanha andam juntas", async () => {
+    // quem grava de verdade é o servidor da página pública (service role); aqui o papel de dono do banco faz esse papel
+    response = (await sup<{ id: string }>("insert into validation_interviews (segment_id,source,survey_id,role,org_type,region) values ($1,'pesquisa',$2,'Gerente de TI','Hospital','SP') returning id", [saude(), survey]))[0].id;
+    await expect(sup("insert into validation_interviews (segment_id,source) values ($1,'pesquisa')", [saude()])).rejects.toThrow(); // pesquisa sem campanha
+    await expect(sup("insert into validation_interviews (segment_id,source,survey_id) values ($1,'entrevista',$2)", [saude(), survey])).rejects.toThrow(); // entrevista com campanha
+    await expect(sup("insert into validation_interviews (segment_id,source) values ($1,'enquete')", [saude()])).rejects.toThrow();
+    // entrevistas existentes continuam como "entrevista"
+    const iv = await as<{ source: string; survey_id: string | null }>(ID.diretor, "insert into validation_interviews (segment_id,role) values ($1,'Diretor') returning source,survey_id", [saude()]);
+    expect(iv[0]).toEqual({ source: "entrevista", survey_id: null });
+    // o líder lê e apaga a resposta do próprio segmento (por exemplo, a de teste); outro líder não
+    expect(await as(ID.diretor, "select 1 from validation_interviews where id=$1", [response])).toHaveLength(1);
+    expect(await as(ID.diretor2, "select 1 from validation_interviews where id=$1", [response])).toHaveLength(0);
+    expect(await as(ID.diretor2, "delete from validation_interviews where id=$1 returning 1", [response])).toHaveLength(0);
+  });
+
+  it("contato opcional: só leem e apagam a Diretoria e o líder do segmento; nunca anon; ninguém grava pelo app", async () => {
+    const c = (await sup<{ id: string }>("insert into validation_survey_contacts (survey_id,segment_id,contact,wants_talk) values ($1,$2,'a@b.com',true) returning id", [survey, saude()]))[0].id;
+    expect(await as(ID.diretor, "select contact from validation_survey_contacts where id=$1", [c])).toHaveLength(1);
+    expect(await as(ID.admin, "select 1 from validation_survey_contacts where id=$1", [c])).toHaveLength(1);
+    expect(await as(ID.diretor2, "select 1 from validation_survey_contacts where id=$1", [c])).toHaveLength(0);
+    expect(await as(ID.headPRT, "select 1 from validation_survey_contacts")).toHaveLength(0);
+    await fails(ID.diretor, "insert into validation_survey_contacts (survey_id,segment_id,contact) values ($1,$2,'x@y.com')", [survey, saude()]);
+    await fails(ID.diretor, "update validation_survey_contacts set contact='z' where id=$1", [c]);
+    expect(await as(ID.diretor2, "delete from validation_survey_contacts where id=$1 returning 1", [c])).toHaveLength(0);
+    expect(await as(ID.diretor, "delete from validation_survey_contacts where id=$1 returning 1", [c])).toHaveLength(1);
+    await expect(sup("insert into validation_survey_contacts (survey_id,segment_id,contact) values ($1,$2,'  ')", [survey, saude()])).rejects.toThrow();
+    // o papel anon não tem acesso a nada
+    await db.exec("set role anon");
+    try {
+      await expect(db.query("select 1 from validation_surveys")).rejects.toThrow();
+      await expect(db.query("select 1 from validation_survey_contacts")).rejects.toThrow();
+      await expect(db.query("select 1 from validation_interviews")).rejects.toThrow();
+    } finally { await db.exec("reset role"); }
+  });
+
+  it("não se apaga campanha que tem resposta (as respostas não se perdem por engano)", async () => {
+    await expect(sup("delete from validation_surveys where id=$1", [survey])).rejects.toThrow();
+    expect(await as(ID.diretor, "delete from validation_interviews where id=$1 returning 1", [response])).toHaveLength(1);
+    expect(await sup("delete from validation_surveys where id=$1 returning 1", [surveyV])).toHaveLength(1);
   });
 });

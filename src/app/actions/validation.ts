@@ -292,12 +292,12 @@ export async function setInterviewDone(interviewId: string, done: boolean): Prom
 export async function deleteInterview(fd: FormData) {
   const segmentId = String(fd.get("segment_id"));
   const interviewId = String(fd.get("interview_id"));
-  const back = base(segmentId);
+  const back = fd.get("tab") === "pesquisa" ? `${base(segmentId)}?tab=pesquisa` : base(segmentId);
   const { supabase } = await requireProfile();
   if (!isUuid(segmentId) || !isUuid(interviewId)) flash(back, "erro", "Dados inválidos.");
   const { data, error } = await supabase.from("validation_interviews").delete().eq("id", interviewId).eq("segment_id", segmentId).select("id");
   if (error) flash(back, "erro", denied(error));
   if (!data?.length) flash(back, "erro", DENIED);
-  revalidatePath(back);
-  flash(back, "ok", "Entrevista apagada.");
+  revalidatePath(base(segmentId));
+  flash(back, "ok", "Resposta apagada.");
 }

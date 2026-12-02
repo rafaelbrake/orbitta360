@@ -217,3 +217,105 @@ export function painBand(level: number | null | undefined): PainBand {
   return "sem"; // sem pitch, sem nota ou dor não preenchida (0)
 }
 export const PAIN_BAND_LABEL: Record<PainBand, string> = { A: "Faixa A", B: "Faixa B", C: "Faixa C", sem: "Sem nota" };
+
+/* ------------------------------------------------------------------ */
+/* Pesquisa por link (autopreenchida, sem condutor)                    */
+/* ------------------------------------------------------------------ */
+
+export const SOURCES = ["entrevista", "pesquisa"] as const;
+export type Source = (typeof SOURCES)[number];
+export const SOURCE_LABEL: Record<Source, string> = { entrevista: "Entrevistas", pesquisa: "Pesquisa" };
+
+export const SURVEY_STATUS = ["aberta", "encerrada"] as const;
+export type SurveyStatus = (typeof SURVEY_STATUS)[number];
+export const SURVEY_STATUS_LABEL: Record<SurveyStatus, string> = { aberta: "Aberta", encerrada: "Encerrada" };
+
+/** Limite de respostas por campanha: o link é público, então há um teto contra abuso. */
+export const SURVEY_MAX_RESPONSES = 1500;
+
+/** Estados do Brasil, para a pergunta opcional de região. */
+export const UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"] as const;
+export const isUf = (v: unknown): v is (typeof UFS)[number] => typeof v === "string" && (UFS as readonly string[]).includes(v);
+
+const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+const DEFAULT_ORG_TYPES: Record<string, string[]> = {
+  saude: ["Hospital", "Clínica ou consultório", "Laboratório ou diagnóstico", "Operadora de saúde", "Provedor de serviços ou tecnologia em saúde", "Outro"],
+  industria: ["Indústria de alimentos e bebidas", "Indústria metal-mecânica", "Indústria química, plástico ou papel", "Indústria de bens de consumo", "Distribuidor ou canal da indústria", "Outro"],
+  varejo: ["Rede de lojas físicas", "Supermercado ou alimentar", "E-commerce ou omnicanal", "Atacado ou distribuição", "Outro"],
+  governo: ["Prefeitura ou câmara municipal", "Governo estadual", "Órgão federal", "Autarquia, fundação ou empresa pública", "Judiciário, legislativo ou Ministério Público", "Outro"],
+};
+const DEFAULT_SIZES = ["Até 50 colaboradores", "De 51 a 200", "De 201 a 1.000", "Mais de 1.000"];
+
+/** Tipos de instituição e faixas de porte sugeridos para a campanha de um segmento (o líder edita antes de publicar). */
+export function defaultSurveyOptions(segmentName: string): { orgTypes: string; orgSizes: string } {
+  const key = Object.keys(DEFAULT_ORG_TYPES).find((k) => norm(segmentName).startsWith(k)) ?? "";
+  const types = DEFAULT_ORG_TYPES[key] ?? ["Empresa privada", "Órgão público", "Outro"];
+  const sizes = key === "governo" ? ["Até 100 servidores", "De 101 a 500", "De 501 a 2.000", "Mais de 2.000"] : DEFAULT_SIZES;
+  return { orgTypes: types.join("\n"), orgSizes: sizes.join("\n") };
+}
+
+/** Opções (uma por linha), sem repetição e no máximo `max`. */
+export const optionLines = (text: string, max = 12): string[] => [...new Set(splitLines(text).map((l) => l.slice(0, 80)))].slice(0, max);
+
+/** Endereço público da campanha. */
+export const surveyPath = (token: string) => `/pesquisa/${token}`;
+
+/**
+ * Painel de uma resposta da pesquisa. Quem responde posiciona cada cartão e escolhe, entre os que acontecem,
+ * até TOP dos que mais pesam (na ordem em que toca). Só esses recebem posição de importância: os demais "acontece" ficam sem ordem.
+ */
+export function surveyAnswers(positions: Readonly<Record<string, Position>>, picks: readonly string[], comments: Readonly<Record<string, string>> = {}): AnswerRow[] {
+  const ranked = picks.filter((id, i) => positions[id] === "acontece" && picks.indexOf(id) === i).slice(0, TOP);
+  return Object.entries(positions).map(([cardId, position]) => ({ cardId, position, rank: position === "acontece" && ranked.includes(cardId) ? ranked.indexOf(cardId) + 1 : null, comment: comments[cardId] ?? "" }));
+}
+
+/** Devolve posições, escolhas (por importância) e comentários a partir do que está gravado. */
+export function surveyStateFrom(answers: readonly AnswerRow[]): { positions: Record<string, Position>; picks: string[]; comments: Record<string, string> } {
+  return {
+    positions: Object.fromEntries(answers.map((a) => [a.cardId, a.position])),
+    picks: answers.filter((a) => a.rank !== null).sort((a, b) => (a.rank as number) - (b.rank as number)).map((a) => a.cardId),
+    comments: Object.fromEntries(answers.filter((a) => a.comment.trim()).map((a) => [a.cardId, a.comment])),
+  };
+}
+
+/**
+ * Ordem das combinações na pesquisa: todas aparecem, as ligadas às dores que mais pesam para quem responde vêm primeiro
+ * (marcadas como sugeridas), depois as ligadas às demais dores que acontecem, e o resto em ordem embaralhada por resposta,
+ * para a cauda da lista não ser sempre a mesma e cada combinação ser vista por gente diferente.
+ */
+export function orderConceptsForSurvey<T extends { id: string; cardId: string | null; sort: number }>(
+  concepts: readonly T[], positions: Readonly<Record<string, Position>>, picks: readonly string[], seed: string,
+): (T & { suggested: boolean })[] {
+  const pickRank = (c: T) => (c.cardId ? picks.indexOf(c.cardId) : -1);
+  const happens = (c: T) => !!c.cardId && positions[c.cardId] === "acontece";
+  const tier = (c: T) => (pickRank(c) >= 0 ? 0 : happens(c) ? 1 : 2);
+  const shuffled = seededOrder([...concepts].sort((a, b) => a.sort - b.sort), seed);
+  const at = new Map(shuffled.map((c, i) => [c.id, i]));
+  return [...concepts]
+    .map((c) => ({ ...c, suggested: tier(c) === 0 }))
+    .sort((a, b) => tier(a) - tier(b) || (tier(a) === 0 ? pickRank(a) - pickRank(b) || a.sort - b.sort : at.get(a.id)! - at.get(b.id)!));
+}
+
+export interface ProfileGroup { key: string; interviewIds: string[]; cards: CardStat[] }
+
+/** Agrupa respostas por um campo do perfil (tipo de instituição, porte, região) e resume os cartões de cada grupo. */
+export function groupByProfile(
+  interviews: readonly { id: string; orgType: string; orgSize: string; region: string }[], field: "orgType" | "orgSize" | "region",
+  cardIds: readonly string[], answers: readonly (AnswerRow & { interviewId: string })[],
+): ProfileGroup[] {
+  const groups = new Map<string, string[]>();
+  for (const i of interviews) {
+    const key = i[field].trim() || "Não informado";
+    groups.set(key, [...(groups.get(key) ?? []), i.id]);
+  }
+  return [...groups]
+    .map(([key, ids]) => ({ key, interviewIds: ids, cards: summarizeCards(cardIds, answers, new Set(ids)) }))
+    .sort((a, b) => b.interviewIds.length - a.interviewIds.length || a.key.localeCompare(b.key, "pt-BR"));
+}
+
+/** Os cartões que mais pesaram em um grupo (até `limit`), do mais ao menos citado. */
+export function topCards(stats: readonly CardStat[], limit = TOP): CardStat[] {
+  return [...stats].filter((s) => s.top > 0 || s.acontece > 0)
+    .sort((a, b) => b.top - a.top || b.acontece - a.acontece || (a.meanRank ?? 99) - (b.meanRank ?? 99)).slice(0, limit);
+}
