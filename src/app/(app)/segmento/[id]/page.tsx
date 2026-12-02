@@ -103,6 +103,10 @@ export default async function SegmentoPage({ params, searchParams }: { params: P
         <span className="text-sm text-(--ink-3)">A dinâmica por grupo de BUs: Foco de cada rodada, pitch e plano de ação.</span>
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
+        <Link href={`/segmento/${id}/validacao`} className="btn btn-primary"><Icon name="group" size={18} />Validação com clientes</Link>
+        <span className="text-sm text-(--ink-3)">Revisar as dores, entrevistar clientes com cartões e testar as combinações de ofertas.</span>
+      </div>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         <Link href={`/reuniao/${id}`} className="btn"><Icon name="monitoring" size={18} />Modo reunião (projetar)</Link>
         <span className="text-sm text-(--ink-3)">Tela cheia com o rascunho do segmento: estratégia, ofertas em Foco e fechamento.</span>
       </div>

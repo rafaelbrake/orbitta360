@@ -1,0 +1,142 @@
+import { describe, expect, it } from "vitest";
+import {
+  GOAL, TOP, boardToAnswers, buildBoard, emptyBoard, moveCard, orderConcepts, painBand, progressOf, seededOrder, shiftCard, summarizeCards, summarizeConcepts, columnOf, clip, type AnswerRow,
+} from "../src/lib/validation";
+import { buildReport } from "../src/lib/validation-report";
+
+const IDS = ["a", "b", "c", "d", "e"];
+const ans = (cardId: string, position: AnswerRow["position"], rank: number | null = null, comment = ""): AnswerRow => ({ cardId, position, rank, comment });
+
+describe("painel de cartões", () => {
+  it("monta o painel: o que não foi respondido fica por posicionar e “acontece” segue a ordem salva", () => {
+    const b = buildBoard(IDS, [ans("c", "acontece", 1), ans("a", "acontece", 2), ans("b", "nao_acontece"), ans("e", "nao_sei")]);
+    expect(b).toEqual({ pending: ["d"], acontece: ["c", "a"], nao_acontece: ["b"], nao_sei: ["e"] });
+  });
+
+  it("move entre colunas e dentro da coluna sem alterar o painel original", () => {
+    const b = buildBoard(IDS, []);
+    const b2 = moveCard(moveCard(moveCard(b, "a", "acontece"), "b", "acontece"), "c", "acontece", 0);
+    expect(b2.acontece).toEqual(["c", "a", "b"]);
+    expect(b.pending).toEqual(IDS); // o original não mudou
+    expect(moveCard(b2, "b", "nao_sei").acontece).toEqual(["c", "a"]);
+    expect(moveCard(b2, "a", "pending").pending).toEqual(["d", "e", "a"]);
+    expect(moveCard(b2, "zzz", "acontece")).toBe(b2); // cartão desconhecido: nada muda
+    expect(moveCard(b2, "a", "acontece", 99).acontece).toEqual(["c", "b", "a"]); // posição fora do limite vai para o fim
+  });
+
+  it("sobe e desce na ordem de importância, sem passar das pontas", () => {
+    const b = moveCard(moveCard(moveCard(buildBoard(IDS, []), "a", "acontece"), "b", "acontece"), "c", "acontece");
+    expect(shiftCard(b, "c", -1).acontece).toEqual(["a", "c", "b"]);
+    expect(shiftCard(b, "a", -1)).toBe(b);
+    expect(shiftCard(b, "c", 1)).toBe(b);
+    expect(shiftCard(b, "a", 1).acontece).toEqual(["b", "a", "c"]);
+  });
+
+  it("converte o painel no que se grava: ordem 1..n só em “acontece”, comentário junto, nada para o que está por posicionar", () => {
+    const b = moveCard(moveCard(moveCard(buildBoard(IDS, []), "b", "acontece"), "a", "acontece"), "c", "nao_acontece");
+    expect(boardToAnswers(b, { a: "dói todo mês" })).toEqual([
+      ans("b", "acontece", 1), ans("a", "acontece", 2, "dói todo mês"), ans("c", "nao_acontece"),
+    ]);
+    // ida e volta
+    expect(buildBoard(IDS, boardToAnswers(b))).toEqual(b);
+    expect(columnOf(b, "d")).toBe("pending");
+    expect(columnOf(emptyBoard(), "x")).toBeNull();
+  });
+});
+
+describe("combinações", () => {
+  it("embaralha de forma estável: mesma semente, mesma ordem; sementes diferentes variam; nada se perde", () => {
+    const names = ["A", "B", "C"];
+    expect(seededOrder(names, "x")).toEqual(seededOrder(names, "x"));
+    expect([...seededOrder(names, "x")].sort()).toEqual(names);
+    const orders = new Set(Array.from({ length: 30 }, (_, i) => seededOrder(names, `entrevista-${i}`).join("")));
+    expect(orders.size).toBeGreaterThan(2);
+    expect(names).toEqual(["A", "B", "C"]); // não altera a lista original
+  });
+
+  it("combinações ligadas aos cartões do topo vêm primeiro e ficam sugeridas", () => {
+    const board = moveCard(moveCard(buildBoard(IDS, []), "b", "acontece"), "d", "acontece");
+    const list = orderConcepts([
+      { id: "k1", cardId: "a", sort: 1 }, { id: "k2", cardId: "d", sort: 2 }, { id: "k3", cardId: "b", sort: 3 }, { id: "k4", cardId: null, sort: 4 },
+    ], board);
+    expect(list.map((c) => [c.id, c.suggested])).toEqual([["k3", true], ["k2", true], ["k1", false], ["k4", false]]);
+  });
+
+  it("uma combinação ligada ao cartão que ficou além do topo não é sugerida", () => {
+    let board = buildBoard(IDS, []);
+    for (const id of ["a", "b", "c", "d"]) board = moveCard(board, id, "acontece");
+    const list = orderConcepts([{ id: "k", cardId: "d", sort: 1 }], board);
+    expect(list[0].suggested).toBe(4 <= TOP);
+  });
+});
+
+describe("resultados", () => {
+  const rows = [
+    { interviewId: "i1", ...ans("a", "acontece", 1, "sempre") }, { interviewId: "i1", ...ans("b", "nao_acontece") },
+    { interviewId: "i2", ...ans("a", "acontece", 3) }, { interviewId: "i2", ...ans("b", "acontece", 1) },
+    { interviewId: "i3", ...ans("a", "nao_sei") }, // entrevista não concluída: fora da conta
+  ];
+  it("conta por cartão só nas entrevistas concluídas", () => {
+    const [a, b] = summarizeCards(["a", "b"], rows, new Set(["i1", "i2"]));
+    expect(a).toMatchObject({ answered: 2, acontece: 2, naoSei: 0, top: 2, meanRank: 2, comments: ["sempre"] });
+    expect(b).toMatchObject({ answered: 2, acontece: 1, naoAcontece: 1, top: 1, meanRank: 1 });
+  });
+
+  it("resume as reações: faz sentido, como compraria, votos de nome e as palavras do cliente", () => {
+    const r = (o: Partial<Parameters<typeof summarizeConcepts>[1][number]>) => ({ interviewId: "i1", conceptId: "k", makesSense: null, buyMode: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "", ...o });
+    const [s] = summarizeConcepts(["k"], [
+      r({ makesSense: "sim", buyMode: "partes", preferredName: "B", buyer: "TI e Qualidade" }),
+      r({ interviewId: "i2", makesSense: "em_parte", buyMode: "junto", preferredName: "B", ownName: "Paciente certo", barrier: "verba" }),
+      r({ interviewId: "i9", makesSense: "nao", preferredName: "A" }), // fora
+    ], new Set(["i1", "i2"]));
+    expect(s).toMatchObject({ reactions: 2, sense: { sim: 1, em_parte: 1, nao: 0 }, buy: { junto: 1, partes: 1, nao_sei: 0 }, nameVotes: { B: 2 }, ownNames: ["Paciente certo"], buyers: ["TI e Qualidade"], barriers: ["verba"] });
+  });
+
+  it("meta de cinco entrevistas concluídas", () => {
+    expect(progressOf(0)).toEqual({ done: 0, goal: GOAL, remaining: 5, reached: false });
+    expect(progressOf(4).remaining).toBe(1);
+    expect(progressOf(5).reached).toBe(true);
+    expect(progressOf(7).remaining).toBe(0);
+  });
+});
+
+describe("revisão das dores e textos", () => {
+  it("faixa da dor pelo nível do critério “Dor e alvo”", () => {
+    expect([3, 2, 1, 0, null, undefined].map(painBand)).toEqual(["A", "B", "C", "sem", "sem", "sem"]);
+  });
+  it("limpa e limita os textos", () => {
+    expect(clip("  oi\r\nmundo  ", 100)).toBe("oi\nmundo");
+    expect(clip("abcdef", 3)).toBe("abc");
+    expect(clip(42, 3)).toBe("");
+  });
+});
+
+describe("relatório em Markdown", () => {
+  const cards = [{ id: "a", sort: 1, text: "Paciente identificado errado", roles: "Qualidade", sources: "Etiquetas", active: true }, { id: "b", sort: 2, text: "Sistema fora do ar", roles: "", sources: "", active: true }];
+  const concepts = [{ id: "k", sort: 1, cardId: "a", title: "Paciente Seguro", forWhom: "", problem: "", howPoints: "", changes: "", names: ["A", "B"], active: true }];
+  const iv = (o: Partial<Parameters<typeof buildReport>[0]["interviews"][number]> = {}) => ({ id: "i1", heldOn: "2026-12-10", role: "Gerente de TI", orgType: "Hospital", orgSize: "", status: "concluida" as const, openNotes: "", quotes: "“fica parado”\nnão sabemos quanto custa", followUp: "Falar com a Qualidade", conductor: "Líder", createdAt: "", ...o });
+  const stats = (n: number) => ({
+    cardStats: summarizeCards(["a", "b"], [{ interviewId: "i1", ...ans("a", "acontece", 1, "toda semana") }, { interviewId: "i1", ...ans("b", "nao_acontece") }], new Set(["i1"])).slice(0, n),
+    conceptStats: summarizeConcepts(["k"], [{ interviewId: "i1", conceptId: "k", makesSense: "sim", buyMode: "partes", buyer: "TI", barrier: "", missing: "", preferredName: "B", ownName: "Paciente certo" }], new Set(["i1"])),
+  });
+
+  it("traz dores, combinações, nomes e frases, sem nome de cliente", () => {
+    const md = buildReport({ segmentName: "Saúde", generatedOn: "10/12/2026", interviews: [iv()], cards, concepts, ...stats(2) });
+    expect(md).toContain("# Validação com clientes: Saúde");
+    expect(md).toContain("1 entrevista concluída");
+    expect(md).toContain("- Gerente de TI, Hospital: 1");
+    expect(md).toMatch(/\| Paciente identificado errado \| 1 \(100%\) \| 0 \| 0 \| 1 \| 1\.0 \|/);
+    expect(md).toContain("toda semana");
+    expect(md).toContain("### Paciente Seguro");
+    expect(md).toContain("Nome preferido: B (1)");
+    expect(md).toContain("“Paciente certo”");
+    expect(md).toContain("“fica parado” (Gerente de TI, Hospital)");
+    expect(md).toContain("Falar com a Qualidade");
+  });
+
+  it("sem entrevistas concluídas, avisa em vez de montar tabelas vazias", () => {
+    const md = buildReport({ segmentName: "Saúde", generatedOn: "10/12/2026", interviews: [], cards, concepts, cardStats: [], conceptStats: [] });
+    expect(md).toContain("Nenhuma entrevista concluída ainda.");
+    expect(md).not.toContain("| Cartão |");
+  });
+});

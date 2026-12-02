@@ -1,0 +1,62 @@
+import {
+  BUY_MODE_LABEL, BUY_MODES, MAKES_SENSE, MAKES_SENSE_LABEL, TOP, quoteLines, type CardStat, type ConceptStat,
+} from "@/lib/validation";
+import type { CardRow, ConceptRow, InterviewRow } from "@/lib/validation-data";
+
+const cell = (t: string) => t.replace(/\|/g, "/").replace(/\n/g, " ");
+const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : "—");
+
+/**
+ * Relatório dos resultados em Markdown, para levar ao marketing e às vendas: o que o cliente sente, em que ordem,
+ * como reagiu às combinações, que nomes preferiu e o que disse com as próprias palavras. Só entrevistas concluídas; sem nome de cliente.
+ */
+export function buildReport(input: {
+  segmentName: string; generatedOn: string; interviews: InterviewRow[]; cards: CardRow[]; concepts: ConceptRow[]; cardStats: CardStat[]; conceptStats: ConceptStat[];
+}): string {
+  const { segmentName, generatedOn, interviews, cards, concepts, cardStats, conceptStats } = input;
+  const n = interviews.length;
+  const L: string[] = [];
+  L.push(`# Validação com clientes: ${segmentName}`, "", `_Uso interno · ${generatedOn} · ${n} entrevista${n === 1 ? "" : "s"} concluída${n === 1 ? "" : "s"}_`, "");
+  if (n === 0) return [...L, "Nenhuma entrevista concluída ainda.", ""].join("\n");
+
+  const who = new Map<string, number>();
+  for (const i of interviews) { const k = [i.role, i.orgType].filter(Boolean).join(", ") || "sem cargo informado"; who.set(k, (who.get(k) ?? 0) + 1); }
+  L.push("## Quem foi ouvido", "", ...[...who].map(([k, c]) => `- ${k}: ${c}`), "");
+
+  const text = new Map(cards.map((c) => [c.id, c]));
+  const ranked = [...cardStats].filter((s) => s.answered > 0).sort((a, b) => b.top - a.top || b.acontece - a.acontece || (a.meanRank ?? 99) - (b.meanRank ?? 99));
+  L.push("## Dores: o que acontece e o que mais pesa", "", `Entre os que mais pesam = posição 1 a ${TOP} na ordem de importância do cliente.`, "",
+    "| Cartão | Acontece | Não acontece | Não sei | Entre os que mais pesam | Posição média |", "|---|---|---|---|---|---|");
+  for (const s of ranked) L.push(`| ${cell(text.get(s.cardId)?.text ?? "")} | ${s.acontece} (${pct(s.acontece, s.answered)}) | ${s.naoAcontece} | ${s.naoSei} | ${s.top} | ${s.meanRank === null ? "—" : s.meanRank.toFixed(1)} |`);
+  L.push("");
+  const comments = ranked.filter((s) => s.comments.length);
+  if (comments.length) {
+    L.push("### O que o cliente comentou ao posicionar", "");
+    for (const s of comments) { L.push(`**${cell(text.get(s.cardId)?.text ?? "")}**`, "", ...s.comments.map((c) => `- ${c}`), ""); }
+  }
+
+  const tested = conceptStats.filter((s) => s.reactions > 0);
+  if (tested.length) {
+    const byId = new Map(concepts.map((c) => [c.id, c]));
+    L.push("## Combinações (jogadas)", "");
+    for (const s of tested) {
+      const c = byId.get(s.conceptId);
+      L.push(`### ${c?.title ?? "Combinação"}`, "", `Testada em ${s.reactions} entrevista${s.reactions === 1 ? "" : "s"}.`, "",
+        `- Faz sentido: ${MAKES_SENSE.map((k) => `${MAKES_SENSE_LABEL[k]} ${s.sense[k]}`).join(" · ")}`,
+        `- Compraria: ${BUY_MODES.map((k) => `${BUY_MODE_LABEL[k]} ${s.buy[k]}`).join(" · ")}`);
+      const votes = Object.entries(s.nameVotes).sort((a, b) => b[1] - a[1]);
+      if (votes.length) L.push(`- Nome preferido: ${votes.map(([name, v]) => `${name} (${v})`).join(" · ")}`);
+      if (s.ownNames.length) L.push(`- Como o cliente chamaria: ${s.ownNames.map((x) => `“${x}”`).join(", ")}`);
+      if (s.buyers.length) L.push(`- Quem compraria: ${s.buyers.join("; ")}`);
+      if (s.missing.length) L.push(`- O que falta ou sobra: ${s.missing.join("; ")}`);
+      if (s.barriers.length) L.push(`- O que impediria: ${s.barriers.join("; ")}`);
+      L.push("");
+    }
+  }
+
+  const quotes = interviews.flatMap((i) => quoteLines(i.quotes).map((q) => ({ q, who: [i.role, i.orgType].filter(Boolean).join(", ") })));
+  if (quotes.length) L.push("## Nas palavras do cliente", "", ...quotes.map((x) => `- “${x.q}”${x.who ? ` (${x.who})` : ""}`), "");
+  const follow = interviews.map((i) => i.followUp.trim()).filter(Boolean);
+  if (follow.length) L.push("## Quem mais ouvir e retornos combinados", "", ...follow.map((f) => `- ${f.replace(/\n/g, " ")}`), "");
+  return L.join("\n");
+}

@@ -83,6 +83,7 @@ beforeAll(async () => {
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0017_plan_always_editable.sql"), "utf8"));
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0018_pitch_scores.sql"), "utf8"));
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0019_segment_ai_texts.sql"), "utf8"));
+  await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0020_client_validation.sql"), "utf8"));
 
   for (const b of bus) {
     const r = await sup<{ id: string }>("insert into bus (code,name,sort) values ($1,$2,$3) returning id", [b.code, b.name, b.sort]);
@@ -1516,5 +1517,76 @@ describe("tese e mensagem da apresentação: campos próprios, sem mexer no que 
     await fails(ID.diretor3, upsert, [saude(), "invasor"]);
     expect(await as(ID.diretor3, "update segment_ai_texts set thesis='invasor' returning 1")).toHaveLength(0);
     await fails(ID.diretor, "delete from segment_ai_texts where segment_id=$1", [saude()]);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Validação com clientes (migration 0020)                             */
+/* ------------------------------------------------------------------ */
+describe("validação com clientes: só a Diretoria e o líder do segmento, sempre dentro do próprio segmento", () => {
+  const saude = () => segId["Saúde"];
+  const varejo = () => segId["Varejo (inclui Atacado)"];
+  let cardS: string, cardV: string, conceptS: string, conceptV: string, interviewS: string;
+
+  it("o líder cria cartões, combinações e entrevistas do próprio segmento; a Diretoria também", async () => {
+    await sup("delete from segment_leaders where segment_id in ($1,$2)", [saude(), varejo()]);
+    await sup("insert into segment_leaders values ($1,$2)", [saude(), ID.diretor]);
+    await sup("insert into segment_leaders values ($1,$2)", [varejo(), ID.diretor2]);
+    cardS = (await as<{ id: string }>(ID.diretor, "insert into validation_cards (segment_id,sort,text) values ($1,1,'Já tivemos paciente identificado errado') returning id", [saude()]))[0].id;
+    cardV = (await as<{ id: string }>(ID.admin, "insert into validation_cards (segment_id,sort,text) values ($1,1,'Ruptura de gôndola') returning id", [varejo()]))[0].id;
+    conceptS = (await as<{ id: string }>(ID.diretor, "insert into validation_concepts (segment_id,card_id,title,names) values ($1,$2,'Paciente Seguro',array['A','B','C']) returning id", [saude(), cardS]))[0].id;
+    conceptV = (await as<{ id: string }>(ID.admin, "insert into validation_concepts (segment_id,title) values ($1,'Loja sem ruptura') returning id", [varejo()]))[0].id;
+    const iv = await as<{ id: string; status: string; conducted_by: string }>(ID.diretor, "insert into validation_interviews (segment_id,role,conductor) values ($1,'Gerente de TI','Líder') returning id,status,conducted_by", [saude()]);
+    interviewS = iv[0].id;
+    expect(iv[0]).toMatchObject({ status: "em_andamento", conducted_by: ID.diretor });
+  });
+
+  it("posições, ordem e reações são gravadas; rank só vale para “acontece”", async () => {
+    await as(ID.diretor, "insert into validation_answers (interview_id,card_id,position,rank) values ($1,$2,'acontece',1)", [interviewS, cardS]);
+    await as(ID.diretor, "insert into validation_reactions (interview_id,concept_id,makes_sense,buy_mode,preferred_name) values ($1,$2,'sim','partes','B')", [interviewS, conceptS]);
+    await fails(ID.diretor, "update validation_answers set position='nao_sei' where interview_id=$1", [interviewS]); // rank 1 não combina com "não sei"
+    await fails(ID.diretor, "update validation_answers set position='talvez' where interview_id=$1", [interviewS]);
+    await fails(ID.diretor, "update validation_reactions set makes_sense='quase' where interview_id=$1", [interviewS]);
+    expect(await as(ID.diretor, "update validation_answers set position='nao_sei', rank=null where interview_id=$1 returning 1", [interviewS])).toHaveLength(1);
+    await as(ID.diretor, "update validation_answers set position='acontece', rank=2 where interview_id=$1", [interviewS]);
+  });
+
+  it("carimba quem mudou e não deixa misturar segmentos", async () => {
+    const r = await as<{ updated_by: string }>(ID.diretor, "update validation_cards set text='Já tivemos paciente ou amostra identificado errado' where id=$1 returning updated_by", [cardS]);
+    expect(r[0].updated_by).toBe(ID.diretor);
+    // cartão e combinação de outro segmento não entram na entrevista
+    await fails(ID.diretor, "insert into validation_answers (interview_id,card_id,position) values ($1,$2,'acontece')", [interviewS, cardV]);
+    await fails(ID.diretor, "insert into validation_reactions (interview_id,concept_id) values ($1,$2)", [interviewS, conceptV]);
+    // nem criar nada em segmento alheio
+    await fails(ID.diretor, "insert into validation_cards (segment_id,text) values ($1,'invasor')", [varejo()]);
+    await fails(ID.diretor, "insert into validation_interviews (segment_id) values ($1)", [varejo()]);
+    await fails(ID.diretor, "insert into validation_reviews (segment_id,offer_id) values ($1,(select id from offers limit 1))", [varejo()]);
+  });
+
+  it("quem não lidera o segmento não lê, não altera e não apaga", async () => {
+    for (const t of ["validation_cards", "validation_concepts", "validation_interviews", "validation_answers", "validation_reactions", "validation_reviews"]) {
+      expect(await as(ID.diretor2, `select 1 from ${t} where ${t === "validation_answers" || t === "validation_reactions" ? "interview_id" : t === "validation_reviews" ? "segment_id" : "segment_id"} in ($1)`, [t === "validation_answers" || t === "validation_reactions" ? interviewS : saude()])).toHaveLength(0);
+    }
+    expect(await as(ID.diretor2, "update validation_interviews set role='x' where id=$1 returning 1", [interviewS])).toHaveLength(0);
+    expect(await as(ID.diretor2, "delete from validation_interviews where id=$1 returning 1", [interviewS])).toHaveLength(0);
+    await fails(ID.diretor2, "insert into validation_answers (interview_id,card_id,position) values ($1,$2,'acontece')", [interviewS, cardS]);
+    expect(await as(ID.headPRT, "select 1 from validation_cards")).toHaveLength(0);
+    await fails(ID.headPRT, "insert into validation_cards (segment_id,text) values ($1,'x')", [saude()]);
+  });
+
+  it("revisão de dor: grava, regrava e só aceita as situações previstas", async () => {
+    const offer = (await sup<{ id: string }>("select id from offers limit 1"))[0].id;
+    const up = "insert into validation_reviews (segment_id,offer_id,status,final_text) values ($1,$2,$3,'Dor ajustada') on conflict (segment_id,offer_id) do update set status=excluded.status, final_text=excluded.final_text returning status";
+    expect((await as<{ status: string }>(ID.diretor, up, [saude(), offer, "ajustada"]))[0].status).toBe("ajustada");
+    expect((await as<{ status: string }>(ID.admin, up, [saude(), offer, "confirmada"]))[0].status).toBe("confirmada");
+    await fails(ID.diretor, up, [saude(), offer, "talvez"]);
+  });
+
+  it("cartões e combinações não se apagam; apagar a entrevista leva as respostas junto", async () => {
+    await fails(ID.diretor, "delete from validation_cards where id=$1", [cardS]);
+    await fails(ID.admin, "delete from validation_concepts where id=$1", [conceptS]);
+    expect(await as(ID.diretor, "delete from validation_interviews where id=$1 returning 1", [interviewS])).toHaveLength(1);
+    expect(await sup("select 1 from validation_answers where interview_id=$1", [interviewS])).toHaveLength(0);
+    expect(await sup("select 1 from validation_reactions where interview_id=$1", [interviewS])).toHaveLength(0);
   });
 });

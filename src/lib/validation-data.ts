@@ -1,0 +1,100 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { effectivePitch, type PitchData } from "@/lib/book";
+import { painBand, type AnswerRow, type BuyMode, type MakesSense, type PainBand, type Position, type ReactionRow, type ReviewStatus } from "@/lib/validation";
+
+export interface CardRow { id: string; sort: number; text: string; roles: string; sources: string; active: boolean }
+export interface ConceptRow { id: string; sort: number; cardId: string | null; title: string; forWhom: string; problem: string; howPoints: string; changes: string; names: string[]; active: boolean }
+export interface InterviewRow {
+  id: string; heldOn: string; role: string; orgType: string; orgSize: string; status: "em_andamento" | "concluida";
+  openNotes: string; quotes: string; followUp: string; conductor: string; createdAt: string;
+}
+export interface ReviewRow {
+  offerId: string; name: string; code: string | null; buCode: string; level: "foco" | "apoio";
+  band: PainBand; reason: string; current: string; draft: string; status: ReviewStatus; finalText: string; note: string;
+}
+
+type Row = Record<string, unknown>;
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+export async function loadCards(supabase: SupabaseClient, segmentId: string): Promise<CardRow[]> {
+  const { data } = await supabase.from("validation_cards").select("id,sort,text,roles,sources,active").eq("segment_id", segmentId).order("sort").order("created_at");
+  return ((data ?? []) as Row[]).map((r) => ({ id: r.id as string, sort: Number(r.sort), text: str(r.text), roles: str(r.roles), sources: str(r.sources), active: r.active !== false }));
+}
+
+export async function loadConcepts(supabase: SupabaseClient, segmentId: string): Promise<ConceptRow[]> {
+  const { data } = await supabase.from("validation_concepts").select("id,sort,card_id,title,for_whom,problem,how_points,changes,names,active").eq("segment_id", segmentId).order("sort").order("created_at");
+  return ((data ?? []) as Row[]).map((r) => ({
+    id: r.id as string, sort: Number(r.sort), cardId: (r.card_id as string | null) ?? null, title: str(r.title), forWhom: str(r.for_whom), problem: str(r.problem),
+    howPoints: str(r.how_points), changes: str(r.changes), names: Array.isArray(r.names) ? (r.names as string[]) : [], active: r.active !== false,
+  }));
+}
+
+const INTERVIEW_COLS = "id,held_on,role,org_type,org_size,status,open_notes,quotes,follow_up,conductor,created_at";
+const toInterview = (r: Row): InterviewRow => ({
+  id: r.id as string, heldOn: str(r.held_on), role: str(r.role), orgType: str(r.org_type), orgSize: str(r.org_size),
+  status: r.status === "concluida" ? "concluida" : "em_andamento", openNotes: str(r.open_notes), quotes: str(r.quotes), followUp: str(r.follow_up),
+  conductor: str(r.conductor), createdAt: str(r.created_at),
+});
+
+export async function loadInterviews(supabase: SupabaseClient, segmentId: string): Promise<InterviewRow[]> {
+  const { data } = await supabase.from("validation_interviews").select(INTERVIEW_COLS).eq("segment_id", segmentId).order("held_on", { ascending: false }).order("created_at", { ascending: false });
+  return ((data ?? []) as Row[]).map(toInterview);
+}
+
+export async function loadInterview(supabase: SupabaseClient, segmentId: string, interviewId: string): Promise<InterviewRow | null> {
+  const { data } = await supabase.from("validation_interviews").select(INTERVIEW_COLS).eq("id", interviewId).eq("segment_id", segmentId).maybeSingle();
+  return data ? toInterview(data as Row) : null;
+}
+
+/** Respostas e reações de várias entrevistas de uma vez (para os resultados) ou de uma só (para a tela da entrevista). */
+export async function loadAnswers(supabase: SupabaseClient, interviewIds: string[]): Promise<(AnswerRow & { interviewId: string })[]> {
+  if (!interviewIds.length) return [];
+  const { data } = await supabase.from("validation_answers").select("interview_id,card_id,position,rank,comment").in("interview_id", interviewIds);
+  return ((data ?? []) as Row[]).map((r) => ({ interviewId: r.interview_id as string, cardId: r.card_id as string, position: r.position as Position, rank: r.rank === null ? null : Number(r.rank), comment: str(r.comment) }));
+}
+
+export async function loadReactions(supabase: SupabaseClient, interviewIds: string[]): Promise<ReactionRow[]> {
+  if (!interviewIds.length) return [];
+  const { data } = await supabase.from("validation_reactions").select("interview_id,concept_id,makes_sense,buy_mode,buyer,barrier,missing,preferred_name,own_name").in("interview_id", interviewIds);
+  return ((data ?? []) as Row[]).map((r) => ({
+    interviewId: r.interview_id as string, conceptId: r.concept_id as string, makesSense: (r.makes_sense as MakesSense | null) ?? null, buyMode: (r.buy_mode as BuyMode | null) ?? null,
+    buyer: str(r.buyer), barrier: str(r.barrier), missing: str(r.missing), preferredName: str(r.preferred_name), ownName: str(r.own_name),
+  }));
+}
+
+/**
+ * Etapa 1: as ofertas em Foco ou Apoio no segmento, com a faixa da dor (nota do pitch), o texto atual,
+ * a hipótese carregada e a revisão do líder. Mais fracas primeiro.
+ */
+export async function loadReviewRows(supabase: SupabaseClient, segmentId: string, buCodeById: ReadonlyMap<string, string>): Promise<ReviewRow[]> {
+  const prio = await supabase.from("segment_priorities").select("offer_id,level").eq("segment_id", segmentId).in("level", ["foco", "apoio"]);
+  const level = new Map(((prio.data ?? []) as Row[]).map((r) => [r.offer_id as string, r.level as "foco" | "apoio"]));
+  const ids = [...level.keys()];
+  if (!ids.length) return [];
+  const [offersR, scoresR, headR, leaderR, reviewsR] = await Promise.all([
+    supabase.from("offers").select("id,name,code,bu_id").in("id", ids),
+    supabase.from("pitch_scores").select("offer_id,levels,reasons").eq("segment_id", segmentId).in("offer_id", ids),
+    supabase.from("pitches").select("*").eq("segment_id", segmentId).in("offer_id", ids),
+    supabase.from("segment_pitches").select("*").eq("segment_id", segmentId).in("offer_id", ids),
+    supabase.from("validation_reviews").select("offer_id,draft,status,final_text,note").eq("segment_id", segmentId),
+  ]);
+  const score = new Map(((scoresR.data ?? []) as Row[]).map((r) => [r.offer_id as string, r]));
+  const head = new Map(((headR.data ?? []) as Row[]).map((r) => [r.offer_id as string, r as unknown as PitchData]));
+  const leader = new Map(((leaderR.data ?? []) as Row[]).map((r) => [r.offer_id as string, r as unknown as PitchData]));
+  const review = new Map(((reviewsR.data ?? []) as Row[]).map((r) => [r.offer_id as string, r]));
+  const order: Record<PainBand, number> = { C: 0, sem: 1, B: 2, A: 3 };
+
+  return ((offersR.data ?? []) as Row[]).map((o): ReviewRow => {
+    const id = o.id as string;
+    const s = score.get(id);
+    const dor = (s?.levels as Record<string, unknown> | undefined)?.dor;
+    const rv = review.get(id);
+    return {
+      offerId: id, name: str(o.name), code: (o.code as string | null) ?? null, buCode: buCodeById.get(o.bu_id as string) ?? "—", level: level.get(id)!,
+      band: painBand(typeof dor === "number" ? dor : null),
+      reason: str((s?.reasons as Record<string, unknown> | undefined)?.dor),
+      current: str(effectivePitch(head.get(id), leader.get(id)).pitch?.dores).trim(),
+      draft: str(rv?.draft), status: (rv?.status as ReviewStatus | undefined) ?? "pendente", finalText: str(rv?.final_text), note: str(rv?.note),
+    };
+  }).sort((a, b) => order[a.band] - order[b.band] || (a.level === b.level ? 0 : a.level === "foco" ? -1 : 1) || a.name.localeCompare(b.name, "pt-BR"));
+}

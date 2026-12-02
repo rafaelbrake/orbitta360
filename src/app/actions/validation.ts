@@ -1,0 +1,196 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { flash } from "@/lib/flash";
+import { requireProfile } from "@/lib/session";
+import {
+  clip, isBuyMode, isMakesSense, isPosition, isReviewStatus, type AnswerRow, type BuyMode, type MakesSense, type ReviewStatus,
+} from "@/lib/validation";
+import type { SaveResult } from "@/app/actions/bu";
+
+const DENIED = "Só a Diretoria Corporativa e o líder do segmento podem fazer isso.";
+const isUuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v);
+const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const now = () => new Date().toISOString();
+const denied = (e: { code?: string; message: string }) => (e.code === "42501" || /row-level security/i.test(e.message) ? DENIED : e.message);
+const fail = (error: string): SaveResult => ({ ok: false, error });
+const base = (segmentId: string) => `/segmento/${segmentId}/validacao`;
+
+/* ---------- Etapa 1: revisão das dores ---------- */
+
+/** Revisão de uma dor (segmento × oferta). O rascunho da hipótese continua como foi carregado; o pitch não é tocado. */
+export async function saveReview(segmentId: string, offerId: string, v: { status: ReviewStatus; finalText: string; note: string }): Promise<SaveResult> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(segmentId) || !isUuid(offerId) || !isReviewStatus(v.status)) return fail("Dados inválidos.");
+  const { data, error } = await supabase.from("validation_reviews")
+    .upsert({ segment_id: segmentId, offer_id: offerId, status: v.status, final_text: clip(v.finalText, 4000), note: clip(v.note, 1000) }, { onConflict: "segment_id,offer_id" })
+    .select("offer_id");
+  if (error) return fail(denied(error));
+  if (!data?.length) return fail(DENIED);
+  return { ok: true, savedAt: now() };
+}
+
+/* ---------- Material: cartões e combinações ---------- */
+
+export interface CardInput { text: string; roles: string; sources: string; active: boolean }
+
+/** Cria (id = null) ou atualiza um cartão de dor. */
+export async function saveCard(segmentId: string, id: string | null, v: CardInput): Promise<SaveResult & { id?: string }> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(segmentId) || (id !== null && !isUuid(id))) return fail("Dados inválidos.");
+  const text = clip(v.text, 400);
+  if (!text) return fail("Escreva o texto do cartão.");
+  const row = { text, roles: clip(v.roles, 300), sources: clip(v.sources, 600), active: v.active !== false };
+  if (id) {
+    const { data, error } = await supabase.from("validation_cards").update(row).eq("id", id).eq("segment_id", segmentId).select("id");
+    if (error) return fail(denied(error));
+    if (!data?.length) return fail(DENIED);
+    return { ok: true, savedAt: now(), id };
+  }
+  const { data: last } = await supabase.from("validation_cards").select("sort").eq("segment_id", segmentId).order("sort", { ascending: false }).limit(1);
+  const sort = ((last?.[0]?.sort as number | undefined) ?? 0) + 1;
+  const ins = await supabase.from("validation_cards").insert({ segment_id: segmentId, sort, ...row }).select("id");
+  if (ins.error) return fail(denied(ins.error));
+  if (!ins.data?.length) return fail(DENIED);
+  return { ok: true, savedAt: now(), id: ins.data[0].id as string };
+}
+
+export interface ConceptInput { title: string; cardId: string | null; forWhom: string; problem: string; howPoints: string; changes: string; names: string[]; active: boolean }
+
+/** Cria (id = null) ou atualiza uma combinação a testar. */
+export async function saveConcept(segmentId: string, id: string | null, v: ConceptInput): Promise<SaveResult & { id?: string }> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(segmentId) || (id !== null && !isUuid(id)) || (v.cardId !== null && !isUuid(v.cardId))) return fail("Dados inválidos.");
+  const title = clip(v.title, 200);
+  if (!title) return fail("Escreva o título da combinação.");
+  const names = [...new Set((Array.isArray(v.names) ? v.names : []).map((n) => clip(n, 200)).filter(Boolean))].slice(0, 4);
+  const row = { title, card_id: v.cardId, for_whom: clip(v.forWhom, 400), problem: clip(v.problem, 600), how_points: clip(v.howPoints, 1200), changes: clip(v.changes, 600), names, active: v.active !== false };
+  if (id) {
+    const { data, error } = await supabase.from("validation_concepts").update(row).eq("id", id).eq("segment_id", segmentId).select("id");
+    if (error) return fail(denied(error));
+    if (!data?.length) return fail(DENIED);
+    return { ok: true, savedAt: now(), id };
+  }
+  const { data: last } = await supabase.from("validation_concepts").select("sort").eq("segment_id", segmentId).order("sort", { ascending: false }).limit(1);
+  const sort = ((last?.[0]?.sort as number | undefined) ?? 0) + 1;
+  const ins = await supabase.from("validation_concepts").insert({ segment_id: segmentId, sort, ...row }).select("id");
+  if (ins.error) return fail(denied(ins.error));
+  if (!ins.data?.length) return fail(DENIED);
+  return { ok: true, savedAt: now(), id: ins.data[0].id as string };
+}
+
+/* ---------- Entrevistas ---------- */
+
+/** Abre uma entrevista e vai direto para a tela dela. */
+export async function startInterview(fd: FormData) {
+  const segmentId = String(fd.get("segment_id"));
+  const back = base(segmentId);
+  const { supabase, profile } = await requireProfile();
+  if (!isUuid(segmentId)) flash(back, "erro", "Dados inválidos.");
+  const heldOn = String(fd.get("held_on") ?? "");
+  const row: Record<string, unknown> = {
+    segment_id: segmentId,
+    role: clip(fd.get("role"), 120), org_type: clip(fd.get("org_type"), 120), org_size: clip(fd.get("org_size"), 120),
+    conductor: clip(profile.full_name || profile.email, 200),
+  };
+  if (isDate(heldOn)) row.held_on = heldOn;
+  const { data, error } = await supabase.from("validation_interviews").insert(row).select("id");
+  if (error) flash(back, "erro", denied(error));
+  if (!data?.length) flash(back, "erro", DENIED);
+  revalidatePath(back);
+  redirect(`${back}/entrevista/${data![0].id}`);
+}
+
+export interface InterviewInput { role: string; orgType: string; orgSize: string; heldOn: string; openNotes: string; quotes: string; followUp: string }
+
+/** Dados da entrevista e o registro de depois da conversa (autosave). */
+export async function saveInterview(interviewId: string, v: InterviewInput): Promise<SaveResult> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(interviewId)) return fail("Dados inválidos.");
+  const row: Record<string, unknown> = {
+    role: clip(v.role, 120), org_type: clip(v.orgType, 120), org_size: clip(v.orgSize, 120),
+    open_notes: clip(v.openNotes, 6000), quotes: clip(v.quotes, 4000), follow_up: clip(v.followUp, 2000),
+  };
+  if (isDate(v.heldOn)) row.held_on = v.heldOn;
+  const { data, error } = await supabase.from("validation_interviews").update(row).eq("id", interviewId).select("id");
+  if (error) return fail(denied(error));
+  if (!data?.length) return fail(DENIED);
+  return { ok: true, savedAt: now() };
+}
+
+/** Painel de cartões: grava o que está posicionado e apaga o que voltou para "por posicionar". */
+export async function saveBoard(interviewId: string, answers: AnswerRow[]): Promise<SaveResult> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(interviewId) || !Array.isArray(answers)) return fail("Dados inválidos.");
+  const rows = [];
+  for (const a of answers) {
+    if (!isUuid(a?.cardId) || !isPosition(a.position)) return fail("Dados inválidos.");
+    const rank = a.position === "acontece" && Number.isInteger(a.rank) && (a.rank as number) >= 1 ? a.rank : null;
+    rows.push({ interview_id: interviewId, card_id: a.cardId, position: a.position, rank, comment: clip(a.comment, 1000), updated_at: now() });
+  }
+  const own = await supabase.from("validation_interviews").select("id").eq("id", interviewId).maybeSingle();
+  if (!own.data) return fail(DENIED);
+  const keep = new Set(rows.map((r) => r.card_id));
+  const current = await supabase.from("validation_answers").select("card_id").eq("interview_id", interviewId);
+  if (current.error) return fail(denied(current.error));
+  const gone = (current.data ?? []).map((r) => r.card_id as string).filter((id) => !keep.has(id));
+  if (gone.length) {
+    const del = await supabase.from("validation_answers").delete().eq("interview_id", interviewId).in("card_id", gone);
+    if (del.error) return fail(denied(del.error));
+  }
+  if (rows.length) {
+    const up = await supabase.from("validation_answers").upsert(rows, { onConflict: "interview_id,card_id" });
+    if (up.error) return fail(denied(up.error));
+  }
+  return { ok: true, savedAt: now() };
+}
+
+export interface ReactionInput { makesSense: MakesSense | null; buyMode: BuyMode | null; buyer: string; barrier: string; missing: string; preferredName: string; ownName: string }
+
+/** Reação do cliente a uma combinação (autosave). */
+export async function saveReaction(interviewId: string, conceptId: string, v: ReactionInput): Promise<SaveResult> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(interviewId) || !isUuid(conceptId)) return fail("Dados inválidos.");
+  if ((v.makesSense !== null && !isMakesSense(v.makesSense)) || (v.buyMode !== null && !isBuyMode(v.buyMode))) return fail("Dados inválidos.");
+  const { data, error } = await supabase.from("validation_reactions").upsert({
+    interview_id: interviewId, concept_id: conceptId, makes_sense: v.makesSense, buy_mode: v.buyMode,
+    buyer: clip(v.buyer, 400), barrier: clip(v.barrier, 600), missing: clip(v.missing, 600),
+    preferred_name: clip(v.preferredName, 200), own_name: clip(v.ownName, 200), updated_at: now(),
+  }, { onConflict: "interview_id,concept_id" }).select("concept_id");
+  if (error) return fail(denied(error));
+  if (!data?.length) return fail(DENIED);
+  return { ok: true, savedAt: now() };
+}
+
+/** Conclui a entrevista (passa a contar para a meta) ou a reabre. */
+export async function setInterviewDone(interviewId: string, done: boolean): Promise<SaveResult> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(interviewId)) return fail("Dados inválidos.");
+  if (done) {
+    const { data: iv } = await supabase.from("validation_interviews").select("role").eq("id", interviewId).maybeSingle();
+    if (!iv) return fail(DENIED);
+    if (!String(iv.role ?? "").trim()) return fail("Informe o cargo do entrevistado antes de concluir.");
+    const { count } = await supabase.from("validation_answers").select("card_id", { count: "exact", head: true }).eq("interview_id", interviewId);
+    if (!count) return fail("Posicione pelo menos um cartão antes de concluir.");
+  }
+  const { data, error } = await supabase.from("validation_interviews").update({ status: done ? "concluida" : "em_andamento" }).eq("id", interviewId).select("segment_id");
+  if (error) return fail(denied(error));
+  if (!data?.length) return fail(DENIED);
+  revalidatePath(base(data[0].segment_id as string));
+  return { ok: true, savedAt: now() };
+}
+
+/** Apaga uma entrevista (por exemplo, a de teste) com tudo o que tem dentro. */
+export async function deleteInterview(fd: FormData) {
+  const segmentId = String(fd.get("segment_id"));
+  const interviewId = String(fd.get("interview_id"));
+  const back = base(segmentId);
+  const { supabase } = await requireProfile();
+  if (!isUuid(segmentId) || !isUuid(interviewId)) flash(back, "erro", "Dados inválidos.");
+  const { data, error } = await supabase.from("validation_interviews").delete().eq("id", interviewId).eq("segment_id", segmentId).select("id");
+  if (error) flash(back, "erro", denied(error));
+  if (!data?.length) flash(back, "erro", DENIED);
+  revalidatePath(back);
+  flash(back, "ok", "Entrevista apagada.");
+}

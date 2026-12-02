@@ -1,0 +1,88 @@
+"use client";
+
+import { Icon } from "@/components/Icon";
+import type { ReactionInput } from "@/app/actions/validation";
+import { BUY_MODES, BUY_MODE_LABEL, MAKES_SENSE, MAKES_SENSE_LABEL, seededOrder, splitLines, type BuyMode, type MakesSense } from "@/lib/validation";
+import type { ConceptRow } from "@/lib/validation-data";
+
+export const NO_NAME = "Nenhum destes";
+export const emptyReaction = (): ReactionInput => ({ makesSense: null, buyMode: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "" });
+export const isFilled = (r: ReactionInput | undefined): boolean => !!r && (r.makesSense !== null || r.buyMode !== null || [r.buyer, r.barrier, r.missing, r.preferredName, r.ownName].some((t) => t.trim()));
+
+function Choice<T extends string>({ label, options, value, onPick, big = false }: { label: string; options: readonly { key: T; label: string }[]; value: T | null; onPick: (k: T | null) => void; big?: boolean }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+      {options.map((o) => (
+        <button key={o.key} type="button" role="radio" aria-checked={value === o.key} onClick={() => onPick(value === o.key ? null : o.key)}
+          className={`btn ${big ? "!min-h-12 !px-5 !text-lg !font-semibold" : ""} ${value === o.key ? "!border-(--brand) !bg-(--brand) !text-white" : ""}`}>
+          {value === o.key && <Icon name="check_circle" size={big ? 20 : 16} />}{o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Etapa 3: uma combinação (ideia em construção) e a reação do cliente.
+ * No modo cliente ficam só a ideia, a pergunta "faz sentido?" e a escolha do nome; as anotações do condutor somem.
+ */
+export function ConceptReaction({ concept, seed, value, clientView, onChange }: { concept: ConceptRow; seed: string; value: ReactionInput; clientView: boolean; onChange: (r: ReactionInput) => void }) {
+  const names = seededOrder(concept.names, seed);
+  const points = splitLines(concept.howPoints);
+  const set = (patch: Partial<ReactionInput>) => onChange({ ...value, ...patch });
+  const letter = (i: number) => String.fromCharCode(65 + i);
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <article className="rounded-2xl border-2 border-(--brand) bg-white p-6 shadow-sm">
+        <p className="eyebrow">Uma ideia em construção</p>
+        <h3 className="mt-1 !text-3xl !leading-tight text-(--forest)">{concept.title}</h3>
+        {concept.forWhom && <section className="mt-4"><h4 className="eyebrow mb-1">Para quem</h4><p className="text-xl leading-snug">{concept.forWhom}</p></section>}
+        {concept.problem && <section className="mt-4"><h4 className="eyebrow mb-1">O problema</h4><p className="text-xl leading-snug">{concept.problem}</p></section>}
+        {points.length > 0 && (
+          <section className="mt-4"><h4 className="eyebrow mb-1">Como funcionaria</h4>
+            <ol className="m-0 grid gap-2 pl-0">{points.map((p, i) => <li key={i} className="flex gap-3 text-xl leading-snug"><span className="grid size-8 shrink-0 place-items-center rounded-full bg-(--brand-100) text-base font-bold text-(--brand-800)">{i + 1}</span><span>{p}</span></li>)}</ol>
+          </section>
+        )}
+        {concept.changes && <section className="mt-4"><h4 className="eyebrow mb-1">O que muda</h4><p className="text-xl leading-snug">{concept.changes}</p></section>}
+      </article>
+
+      <div className="space-y-5">
+        <section className="rounded-2xl border border-(--line) bg-white p-4">
+          <h4 className="mb-2 text-lg font-semibold text-(--forest)">Isso faz sentido para vocês?</h4>
+          <Choice<MakesSense> big label="Faz sentido?" options={MAKES_SENSE.map((k) => ({ key: k, label: MAKES_SENSE_LABEL[k] }))} value={value.makesSense} onPick={(k) => set({ makesSense: k })} />
+        </section>
+
+        {names.length > 0 && (
+          <section className="rounded-2xl border border-(--line) bg-white p-4">
+            <h4 className="mb-2 text-lg font-semibold text-(--forest)">Qual nome descreve melhor?</h4>
+            <div role="radiogroup" aria-label="Nome que descreve melhor" className="grid gap-2">
+              {[...names, NO_NAME].map((n, i) => {
+                const none = n === NO_NAME;
+                return (
+                  <button key={n} type="button" role="radio" aria-checked={value.preferredName === n} onClick={() => set({ preferredName: value.preferredName === n ? "" : n })}
+                    className={`btn !h-auto !min-h-12 !justify-start !gap-3 !px-4 !py-2 !text-left !text-lg !font-semibold ${value.preferredName === n ? "!border-(--brand) !bg-(--brand) !text-white" : ""}`}>
+                    <span className={`grid size-7 shrink-0 place-items-center rounded-full text-sm font-bold ${value.preferredName === n ? "bg-white text-(--brand)" : "bg-(--brand-100) text-(--brand-800)"}`}>{none ? "—" : letter(i)}</span>{n}
+                  </button>
+                );
+              })}
+            </div>
+            <label className="mt-3 block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Como você chamaria isso na sua empresa?</span>
+              <input className="input w-full !text-lg" value={value.ownName} maxLength={200} onChange={(e) => set({ ownName: e.target.value })} /></label>
+          </section>
+        )}
+
+        {!clientView && (
+          <section className="space-y-3 rounded-2xl border border-dashed border-(--line-strong) p-4">
+            <h4 className="eyebrow">Anotações do condutor</h4>
+            <div><span className="mb-1 block text-sm font-semibold text-(--forest)">Comprariam</span>
+              <Choice<BuyMode> label="Como comprariam" options={BUY_MODES.map((k) => ({ key: k, label: BUY_MODE_LABEL[k] }))} value={value.buyMode} onPick={(k) => set({ buyMode: k })} /></div>
+            <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Quem compraria</span><input className="input w-full" value={value.buyer} maxLength={400} onChange={(e) => set({ buyer: e.target.value })} placeholder="Cargo ou área, nas palavras do cliente" /></label>
+            <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">O que falta ou sobra</span><textarea className="input min-h-16 w-full" value={value.missing} maxLength={600} onChange={(e) => set({ missing: e.target.value })} /></label>
+            <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">O que impediria de avançar</span><textarea className="input min-h-16 w-full" value={value.barrier} maxLength={600} onChange={(e) => set({ barrier: e.target.value })} /></label>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}

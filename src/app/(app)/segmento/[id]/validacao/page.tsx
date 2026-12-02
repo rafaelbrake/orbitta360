@@ -1,0 +1,213 @@
+import Link from "next/link";
+import { deleteInterview, startInterview } from "@/app/actions/validation";
+import { ConfirmSubmit } from "@/components/ConfirmSubmit";
+import { Flash } from "@/components/Flash";
+import { Icon } from "@/components/Icon";
+import { StatTile } from "@/components/StatTile";
+import { SubmitButton } from "@/components/SubmitButton";
+import { BackLink, Notice, PageHeader, ProgressBar, Tabs } from "@/components/ui";
+import { requireSegmentAccess } from "@/lib/segment-data";
+import {
+  BUY_MODE_LABEL, BUY_MODES, GOAL, MAKES_SENSE, MAKES_SENSE_LABEL, TOP, progressOf, quoteLines, summarizeCards, summarizeConcepts,
+} from "@/lib/validation";
+import { loadAnswers, loadCards, loadConcepts, loadInterviews, loadReactions, loadReviewRows } from "@/lib/validation-data";
+
+type SP = Promise<Record<string, string | string[] | undefined>>;
+const brDate = (iso: string) => (iso ? new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(`${iso}T00:00:00Z`)) : "");
+
+/** Validação com clientes de um segmento: revisão interna das dores, entrevistas (cartões e combinações) e o que elas mostram. */
+export default async function ValidacaoPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
+  const { id } = await params;
+  const sp = await searchParams;
+  const { supabase, config, segment } = await requireSegmentAccess(id);
+  const tab = sp.tab === "resultados" ? "resultados" : "entrevistas";
+  const base = `/segmento/${id}/validacao`;
+
+  const buCode = new Map(config.bus.map((b) => [b.id, b.code]));
+  const [cardsAll, conceptsAll, interviews, review] = await Promise.all([
+    loadCards(supabase, id), loadConcepts(supabase, id), loadInterviews(supabase, id), loadReviewRows(supabase, id, buCode),
+  ]);
+  const cards = cardsAll.filter((c) => c.active);
+  const concepts = conceptsAll.filter((c) => c.active);
+  const concluded = interviews.filter((i) => i.status === "concluida");
+  const [answers, reactions] = await Promise.all([loadAnswers(supabase, interviews.map((i) => i.id)), loadReactions(supabase, interviews.map((i) => i.id))]);
+  const progress = progressOf(concluded.length);
+  const bandC = review.filter((r) => r.band === "C");
+  const reviewedC = bandC.filter((r) => r.status !== "pendente").length;
+  const answersBy = new Map<string, number>();
+  for (const a of answers) answersBy.set(a.interviewId, (answersBy.get(a.interviewId) ?? 0) + 1);
+  const reactionsBy = new Map<string, number>();
+  for (const r of reactions) reactionsBy.set(r.interviewId, (reactionsBy.get(r.interviewId) ?? 0) + 1);
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(new Date());
+
+  return (
+    <div>
+      <Flash ok={sp.ok} erro={sp.erro} />
+      <BackLink href={`/segmento/${id}`}>Voltar ao segmento</BackLink>
+      <PageHeader title={`Validação com clientes · ${segment.name}`} subtitle="Confirmar, corrigir ou descartar as dores dos pitches com quem vive o problema, e testar as combinações de ofertas e os nomes.">
+        <Link href={`${base}/material`} className="btn"><Icon name="edit" size={16} />Cartões e combinações</Link>
+      </PageHeader>
+
+      <section aria-label="Andamento" className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="card sm:col-span-2 xl:col-span-1">
+          <div className="eyebrow">Meta do segmento</div>
+          <div className="mt-0.5 font-[family-name:var(--font-oswald)] text-3xl font-medium leading-none text-(--forest) tabular-nums">{progress.done}<span className="text-lg text-(--ink-3)"> / {GOAL}</span></div>
+          <div className="mt-2"><ProgressBar done={Math.min(progress.done, GOAL)} total={GOAL} unit="entrevistas concluídas" /></div>
+          <p className="mt-1.5 text-xs text-(--ink-3)">{progress.reached ? "Validação mínima alcançada." : `Faltam ${progress.remaining} para a validação mínima.`}</p>
+        </div>
+        <StatTile icon="assignment" label="Etapa 1 · dores revisadas" value={<>{reviewedC}<span className="text-lg text-(--ink-3)"> / {bandC.length}</span></>} hint="faixa C, antes das entrevistas" />
+        <StatTile icon="list_alt" tone="accent" label="Cartões de dor" value={cards.length} hint="para o cliente posicionar" />
+        <StatTile icon="target" tone="forest" label="Combinações a testar" value={concepts.length} hint="com nomes candidatos" />
+      </section>
+
+      <section aria-label="Etapas" className="mb-6 grid gap-3 lg:grid-cols-3">
+        <div className="card flex flex-col">
+          <p className="eyebrow">Etapa 1 · interna</p>
+          <h2 className="mt-1 text-lg">Revisar as dores dos pitches</h2>
+          <p className="mt-1 flex-1 text-sm text-(--ink-2)">O líder confere, antes das entrevistas, as dores da faixa C (genéricas ou de uma linha) e escreve como o segmento as vê.</p>
+          <Link href={`${base}/revisao`} className="btn btn-primary mt-3 self-start">Abrir a revisão<Icon name="arrow_forward" size={16} /></Link>
+        </div>
+        <div className="card flex flex-col">
+          <p className="eyebrow">Etapa 2 · com o cliente</p>
+          <h2 className="mt-1 text-lg">Conversa e cartões de dor</h2>
+          <p className="mt-1 flex-1 text-sm text-(--ink-2)">Perguntas abertas e um painel em que o cliente põe cada cartão em “acontece aqui”, “não acontece” ou “não sei” e ordena pelo que mais pesa.</p>
+        </div>
+        <div className="card flex flex-col">
+          <p className="eyebrow">Etapa 3 · com o cliente</p>
+          <h2 className="mt-1 text-lg">Validar as combinações</h2>
+          <p className="mt-1 flex-1 text-sm text-(--ink-2)">O cliente reage às combinações ligadas ao que mais pesa para ele: se faz sentido, quem compraria, o que falta e qual nome usaria.</p>
+        </div>
+      </section>
+
+      {cards.length === 0 && <Notice tone="warn" className="mb-4">Ainda não há cartões de dor neste segmento. Cadastre em <Link href={`${base}/material`} className="font-semibold underline">Cartões e combinações</Link> antes de entrevistar.</Notice>}
+
+      <Tabs current={tab} items={[{ key: "entrevistas", label: `Entrevistas (${interviews.length})`, href: base }, { key: "resultados", label: "Resultados", href: `${base}?tab=resultados` }]} />
+
+      {tab === "entrevistas" ? (
+        <div className="space-y-5">
+          <form action={startInterview} className="card">
+            <input type="hidden" name="segment_id" value={id} />
+            <h2 className="mb-1 text-lg">Nova entrevista</h2>
+            <p className="mb-3 text-sm text-(--ink-3)">Sem nome da pessoa nem da empresa. Você pode completar depois, na própria entrevista.</p>
+            <div className="grid gap-3 md:grid-cols-5">
+              <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Cargo</span><input name="role" className="input w-full" maxLength={120} placeholder="Ex.: Gerente de TI" /></label>
+              <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Tipo de instituição</span><input name="org_type" className="input w-full" maxLength={120} /></label>
+              <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Porte</span><input name="org_size" className="input w-full" maxLength={120} /></label>
+              <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Data</span><input name="held_on" type="date" defaultValue={today} className="input w-full" /></label>
+              <div className="flex items-end"><SubmitButton className="btn btn-primary w-full" pendingLabel="Abrindo…"><Icon name="add" size={18} />Começar</SubmitButton></div>
+            </div>
+          </form>
+
+          {interviews.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-(--line-strong) p-6 text-(--ink-3)">Nenhuma entrevista ainda. A meta é {GOAL} concluídas por segmento.</p>
+          ) : (
+            <div className="card overflow-x-auto !p-0">
+              <table className="w-full text-sm">
+                <thead><tr className="border-b border-(--line) text-left text-(--ink-3)"><th className="px-4 py-2.5">Data</th><th className="px-4 py-2.5">Entrevistado</th><th className="px-4 py-2.5">Conduziu</th><th className="px-4 py-2.5">Cartões</th><th className="px-4 py-2.5">Combinações</th><th className="px-4 py-2.5">Situação</th><th className="px-4 py-2.5"><span className="sr-only">Ações</span></th></tr></thead>
+                <tbody>
+                  {interviews.map((i) => (
+                    <tr key={i.id} className="border-b border-(--line) last:border-0">
+                      <td className="px-4 py-2.5 tabular-nums">{brDate(i.heldOn)}</td>
+                      <td className="px-4 py-2.5">{[i.role, i.orgType, i.orgSize].filter(Boolean).join(" · ") || <span className="text-(--ink-3)">a informar</span>}</td>
+                      <td className="px-4 py-2.5">{i.conductor || "—"}</td>
+                      <td className="px-4 py-2.5 tabular-nums">{answersBy.get(i.id) ?? 0} / {cards.length}</td>
+                      <td className="px-4 py-2.5 tabular-nums">{reactionsBy.get(i.id) ?? 0}</td>
+                      <td className="px-4 py-2.5"><span className={`badge ${i.status === "concluida" ? "bg-(--brand) text-white" : "bg-amber-100 text-amber-900"}`}>{i.status === "concluida" ? "Concluída" : "Em andamento"}</span></td>
+                      <td className="px-4 py-2.5">
+                        <div className="flex justify-end gap-2">
+                          <Link href={`${base}/entrevista/${i.id}`} className="btn btn-sm">{i.status === "concluida" ? "Ver" : "Continuar"}</Link>
+                          <form action={deleteInterview}><input type="hidden" name="segment_id" value={id} /><input type="hidden" name="interview_id" value={i.id} />
+                            <ConfirmSubmit className="btn btn-sm btn-ghost btn-danger" danger title="Apagar a entrevista?" message="As respostas, as reações e as anotações desta entrevista serão apagadas. Não dá para desfazer." confirmLabel="Apagar"><Icon name="delete" size={14} />Apagar</ConfirmSubmit>
+                          </form>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+        <Results
+          segmentBase={base}
+          cards={cards} concepts={concepts}
+          concluded={concluded}
+          cardStats={summarizeCards(cards.map((c) => c.id), answers, new Set(concluded.map((i) => i.id)))}
+          conceptStats={summarizeConcepts(concepts.map((c) => c.id), reactions, new Set(concluded.map((i) => i.id)))}
+        />
+      )}
+    </div>
+  );
+}
+
+function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptStats }: {
+  segmentBase: string; cards: Awaited<ReturnType<typeof loadCards>>; concepts: Awaited<ReturnType<typeof loadConcepts>>; concluded: Awaited<ReturnType<typeof loadInterviews>>;
+  cardStats: ReturnType<typeof summarizeCards>; conceptStats: ReturnType<typeof summarizeConcepts>;
+}) {
+  const n = concluded.length;
+  if (n === 0) return <p className="rounded-xl border border-dashed border-(--line-strong) p-6 text-(--ink-3)">Os resultados aparecem aqui quando houver entrevistas concluídas.</p>;
+  const text = new Map(cards.map((c) => [c.id, c.text]));
+  const ranked = [...cardStats].filter((s) => s.answered > 0).sort((a, b) => b.top - a.top || b.acontece - a.acontece || (a.meanRank ?? 99) - (b.meanRank ?? 99));
+  const title = new Map(concepts.map((c) => [c.id, c.title]));
+  const quotes = concluded.flatMap((i) => quoteLines(i.quotes).map((q) => ({ q, who: [i.role, i.orgType].filter(Boolean).join(", ") })));
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <Notice tone="info" className="flex-1">Considera só as <b>{n}</b> entrevista{n === 1 ? "" : "s"} concluída{n === 1 ? "" : "s"}. “Entre os que mais pesam” = posição 1 a {TOP} na ordem do cliente.</Notice>
+        <a href={`${segmentBase}/relatorio`} className="btn btn-primary"><Icon name="download" size={18} />Baixar relatório (.md)</a>
+      </div>
+
+      <section>
+        <h2 className="mb-2">Dores: o que acontece e o que mais pesa</h2>
+        <div className="card overflow-x-auto !p-0">
+          <table className="w-full text-sm">
+            <thead><tr className="border-b border-(--line) text-left text-(--ink-3)"><th className="px-4 py-2.5">Cartão</th><th className="px-4 py-2.5">Acontece</th><th className="px-4 py-2.5">Não acontece</th><th className="px-4 py-2.5">Não sei</th><th className="px-4 py-2.5">Mais pesam</th><th className="px-4 py-2.5">Posição média</th></tr></thead>
+            <tbody>
+              {ranked.map((s) => (
+                <tr key={s.cardId} className="border-b border-(--line) align-top last:border-0">
+                  <td className="max-w-md px-4 py-2.5">{text.get(s.cardId)}</td>
+                  <td className="px-4 py-2.5 tabular-nums">{s.acontece} <span className="text-(--ink-3)">de {s.answered}</span></td>
+                  <td className="px-4 py-2.5 tabular-nums">{s.naoAcontece}</td>
+                  <td className="px-4 py-2.5 tabular-nums">{s.naoSei}</td>
+                  <td className="px-4 py-2.5 font-semibold tabular-nums">{s.top}</td>
+                  <td className="px-4 py-2.5 tabular-nums">{s.meanRank === null ? "—" : s.meanRank.toFixed(1)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {conceptStats.some((s) => s.reactions > 0) && (
+        <section>
+          <h2 className="mb-2">Combinações</h2>
+          <div className="grid gap-3 lg:grid-cols-2">
+            {conceptStats.filter((s) => s.reactions > 0).map((s) => {
+              const votes = Object.entries(s.nameVotes).sort((a, b) => b[1] - a[1]);
+              return (
+                <article key={s.conceptId} className="card space-y-2 text-sm">
+                  <h3 className="text-base font-semibold text-(--forest)">{title.get(s.conceptId)} <span className="font-normal text-(--ink-3)">· {s.reactions} reaç{s.reactions === 1 ? "ão" : "ões"}</span></h3>
+                  <p><b>Faz sentido:</b> {MAKES_SENSE.map((k) => `${MAKES_SENSE_LABEL[k]} ${s.sense[k]}`).join(" · ")}</p>
+                  <p><b>Compraria:</b> {BUY_MODES.map((k) => `${BUY_MODE_LABEL[k]} ${s.buy[k]}`).join(" · ")}</p>
+                  {votes.length > 0 && <p><b>Nome preferido:</b> {votes.map(([name, v]) => `${name} (${v})`).join(" · ")}</p>}
+                  {s.ownNames.length > 0 && <p><b>Como o cliente chamaria:</b> {s.ownNames.map((x) => `“${x}”`).join(", ")}</p>}
+                  {s.buyers.length > 0 && <p><b>Quem compraria:</b> {s.buyers.join("; ")}</p>}
+                  {s.missing.length > 0 && <p><b>O que falta ou sobra:</b> {s.missing.join("; ")}</p>}
+                  {s.barriers.length > 0 && <p><b>O que impediria:</b> {s.barriers.join("; ")}</p>}
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {quotes.length > 0 && (
+        <section>
+          <h2 className="mb-2">Nas palavras do cliente</h2>
+          <ul className="card m-0 grid gap-1.5 pl-9 text-sm">{quotes.map((x, i) => <li key={i}>“{x.q}”{x.who && <span className="text-(--ink-3)"> ({x.who})</span>}</li>)}</ul>
+        </section>
+      )}
+    </div>
+  );
+}
