@@ -46,7 +46,7 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
       <Flash ok={sp.ok} erro={sp.erro} />
       <BackLink href={`/segmento/${id}`}>Voltar ao segmento</BackLink>
       <PageHeader title={`Validação com clientes · ${segment.name}`} subtitle="Confirmar, corrigir ou descartar as dores dos pitches com quem vive o problema, e testar as combinações de ofertas e os nomes.">
-        <Link href={`${base}/material`} className="btn"><Icon name="edit" size={16} />Cartões e combinações</Link>
+        <Link href={`${base}/material`} className="btn"><Icon name="edit" size={16} />Gerir combinações e cartões</Link>
       </PageHeader>
 
       <section aria-label="Andamento" className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

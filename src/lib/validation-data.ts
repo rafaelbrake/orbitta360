@@ -129,3 +129,16 @@ export async function loadReviewRows(supabase: SupabaseClient, segmentId: string
     };
   }).sort((a, b) => order[a.band] - order[b.band] || (a.level === b.level ? 0 : a.level === "foco" ? -1 : 1) || a.name.localeCompare(b.name, "pt-BR"));
 }
+
+/** Em quantas entrevistas cada cartão e cada combinação já foi usado (decide se pode ser excluído ou só desativado). */
+export async function loadUsage(supabase: SupabaseClient, segmentId: string): Promise<{ cards: Record<string, number>; concepts: Record<string, number> }> {
+  const { data } = await supabase.from("validation_interviews").select("id").eq("segment_id", segmentId);
+  const ids = ((data ?? []) as Row[]).map((r) => r.id as string);
+  const [answers, reactions, offerReactions] = await Promise.all([loadAnswers(supabase, ids), loadReactions(supabase, ids), loadOfferReactions(supabase, ids)]);
+  const cards: Record<string, Set<string>> = {};
+  const concepts: Record<string, Set<string>> = {};
+  for (const a of answers) (cards[a.cardId] ??= new Set()).add(a.interviewId);
+  for (const r of [...reactions, ...offerReactions]) (concepts[r.conceptId] ??= new Set()).add(r.interviewId);
+  const count = (m: Record<string, Set<string>>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.size]));
+  return { cards: count(cards), concepts: count(concepts) };
+}

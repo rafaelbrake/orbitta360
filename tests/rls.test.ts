@@ -85,6 +85,7 @@ beforeAll(async () => {
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0019_segment_ai_texts.sql"), "utf8"));
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0020_client_validation.sql"), "utf8"));
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0021_validation_concept_offers.sql"), "utf8"));
+  await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0022_validation_delete_unused.sql"), "utf8"));
 
   for (const b of bus) {
     const r = await sup<{ id: string }>("insert into bus (code,name,sort) values ($1,$2,$3) returning id", [b.code, b.name, b.sort]);
@@ -1583,7 +1584,7 @@ describe("validação com clientes: só a Diretoria e o líder do segmento, semp
     await fails(ID.diretor, up, [saude(), offer, "talvez"]);
   });
 
-  it("cartões e combinações não se apagam; apagar a entrevista leva as respostas junto", async () => {
+  it("cartão e combinação com respostas não se apagam (desativa-se); apagar a entrevista leva as respostas junto", async () => {
     await fails(ID.diretor, "delete from validation_cards where id=$1", [cardS]);
     await fails(ID.admin, "delete from validation_concepts where id=$1", [conceptS]);
     expect(await as(ID.diretor, "delete from validation_interviews where id=$1 returning 1", [interviewS])).toHaveLength(1);
@@ -1628,5 +1629,58 @@ describe("ofertas das combinações (migration 0021)", () => {
     expect(await as(ID.diretor2, "select 1 from validation_offer_reactions where interview_id=$1", [interview])).toHaveLength(0);
     expect(await as(ID.diretor, "delete from validation_interviews where id=$1 returning 1", [interview])).toHaveLength(1);
     expect(await sup("select 1 from validation_offer_reactions where interview_id=$1", [interview])).toHaveLength(0);
+  });
+});
+
+describe("excluir cartões e combinações que ninguém usou (migration 0022)", () => {
+  const saude = () => segId["Saúde"];
+  const varejo = () => segId["Varejo (inclui Atacado)"];
+  let card: string, concept: string, cardV: string, conceptV: string, interview: string, offer: string;
+
+  it("o líder e a Diretoria excluem o que está sem uso; a combinação leva as ofertas ligadas junto", async () => {
+    await sup("delete from segment_leaders where segment_id in ($1,$2)", [saude(), varejo()]);
+    await sup("insert into segment_leaders values ($1,$2)", [saude(), ID.diretor]);
+    await sup("insert into segment_leaders values ($1,$2)", [varejo(), ID.diretor2]);
+    offer = (await sup<{ id: string }>("select id from offers limit 1"))[0].id;
+    card = (await as<{ id: string }>(ID.diretor, "insert into validation_cards (segment_id,text) values ($1,'Cartão novo') returning id", [saude()]))[0].id;
+    concept = (await as<{ id: string }>(ID.diretor, "insert into validation_concepts (segment_id,title,card_id) values ($1,'Combinação nova',$2) returning id", [saude(), card]))[0].id;
+    await as(ID.diretor, "insert into validation_concept_offers (concept_id,offer_id,segment_id) values ($1,$2,$3)", [concept, offer, saude()]);
+    expect(await as(ID.diretor, "delete from validation_concepts where id=$1 returning 1", [concept])).toHaveLength(1);
+    expect(await sup("select 1 from validation_concept_offers where concept_id=$1", [concept])).toHaveLength(0);
+    expect(await as(ID.diretor, "delete from validation_cards where id=$1 returning 1", [card])).toHaveLength(1);
+    const c2 = (await as<{ id: string }>(ID.admin, "insert into validation_cards (segment_id,text) values ($1,'Outro') returning id", [saude()]))[0].id;
+    expect(await as(ID.admin, "delete from validation_cards where id=$1 returning 1", [c2])).toHaveLength(1);
+  });
+
+  it("depois que uma entrevista respondeu, o banco recusa a exclusão e explica", async () => {
+    card = (await as<{ id: string }>(ID.diretor, "insert into validation_cards (segment_id,text) values ($1,'Cartão usado') returning id", [saude()]))[0].id;
+    concept = (await as<{ id: string }>(ID.diretor, "insert into validation_concepts (segment_id,title) values ($1,'Combinação usada') returning id", [saude()]))[0].id;
+    await as(ID.diretor, "insert into validation_concept_offers (concept_id,offer_id,segment_id) values ($1,$2,$3)", [concept, offer, saude()]);
+    interview = (await as<{ id: string }>(ID.diretor, "insert into validation_interviews (segment_id,role) values ($1,'TI') returning id", [saude()]))[0].id;
+    await as(ID.diretor, "insert into validation_answers (interview_id,card_id,position) values ($1,$2,'nao_sei')", [interview, card]);
+    await expect(as(ID.diretor, "delete from validation_cards where id=$1", [card])).rejects.toThrow(/já tem respostas/);
+    // só a reação por oferta (sem a linha da combinação) também conta como uso
+    await as(ID.diretor, "insert into validation_reactions (interview_id,concept_id) values ($1,$2)", [interview, concept]);
+    await as(ID.diretor, "insert into validation_offer_reactions (interview_id,concept_id,offer_id,verdict) values ($1,$2,$3,'tirar')", [interview, concept, offer]);
+    await as(ID.diretor, "delete from validation_reactions where interview_id=$1 and concept_id=$2", [interview, concept]);
+    await expect(as(ID.diretor, "delete from validation_concepts where id=$1", [concept])).rejects.toThrow(/já tem reações/);
+    expect(await sup("select 1 from validation_cards where id=$1", [card])).toHaveLength(1);
+    expect(await sup("select 1 from validation_offer_reactions where interview_id=$1", [interview])).toHaveLength(1);
+    // desativar continua permitido; apagada a entrevista de teste, o item volta a poder ser excluído
+    expect(await as(ID.diretor, "update validation_concepts set active=false where id=$1 returning 1", [concept])).toHaveLength(1);
+    await as(ID.diretor, "delete from validation_interviews where id=$1", [interview]);
+    expect(await as(ID.diretor, "delete from validation_concepts where id=$1 returning 1", [concept])).toHaveLength(1);
+    expect(await as(ID.diretor, "delete from validation_cards where id=$1 returning 1", [card])).toHaveLength(1);
+  });
+
+  it("quem não é líder do segmento nem Diretoria não exclui nada (nem enxerga)", async () => {
+    cardV = (await as<{ id: string }>(ID.admin, "insert into validation_cards (segment_id,text) values ($1,'Varejo') returning id", [varejo()]))[0].id;
+    conceptV = (await as<{ id: string }>(ID.admin, "insert into validation_concepts (segment_id,title) values ($1,'Loja') returning id", [varejo()]))[0].id;
+    expect(await as(ID.diretor, "delete from validation_cards where id=$1 returning 1", [cardV])).toHaveLength(0); // líder de outro segmento
+    expect(await as(ID.diretor, "delete from validation_concepts where id=$1 returning 1", [conceptV])).toHaveLength(0);
+    expect(await as(ID.headPRT, "delete from validation_cards where id=$1 returning 1", [cardV])).toHaveLength(0);
+    expect(await sup("select 1 from validation_cards where id=$1", [cardV])).toHaveLength(1);
+    expect(await as(ID.diretor2, "delete from validation_cards where id=$1 returning 1", [cardV])).toHaveLength(1);
+    expect(await as(ID.admin, "delete from validation_concepts where id=$1 returning 1", [conceptV])).toHaveLength(1);
   });
 });

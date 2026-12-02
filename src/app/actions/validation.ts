@@ -109,6 +109,56 @@ export async function saveConcept(segmentId: string, id: string | null, v: Conce
   return { ok: true, savedAt: now(), id: conceptId! };
 }
 
+type Table = "validation_cards" | "validation_concepts";
+
+/** Sobe ou desce um item na ordem do segmento. A ordem é renumerada de 1 a N, então itens com a mesma posição não travam a troca. */
+async function moveItem(table: Table, segmentId: string, id: string, dir: "up" | "down"): Promise<SaveResult> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(segmentId) || !isUuid(id) || (dir !== "up" && dir !== "down")) return fail("Dados inválidos.");
+  const { data, error } = await supabase.from(table).select("id,sort").eq("segment_id", segmentId).order("sort").order("created_at");
+  if (error) return fail(denied(error));
+  const list = (data ?? []).map((r) => ({ id: r.id as string, sort: Number(r.sort) }));
+  const from = list.findIndex((x) => x.id === id);
+  if (from < 0) return fail(DENIED);
+  const to = dir === "up" ? from - 1 : from + 1;
+  if (to < 0 || to >= list.length) return { ok: true, savedAt: now() };
+  [list[from], list[to]] = [list[to], list[from]];
+  for (const [i, item] of list.entries()) {
+    if (item.sort === i + 1) continue;
+    const up = await supabase.from(table).update({ sort: i + 1 }).eq("id", item.id).eq("segment_id", segmentId).select("id");
+    if (up.error) return fail(denied(up.error));
+    if (!up.data?.length) return fail(DENIED);
+  }
+  revalidatePath(`${base(segmentId)}/material`);
+  return { ok: true, savedAt: now() };
+}
+
+export async function moveCard(segmentId: string, id: string, dir: "up" | "down"): Promise<SaveResult> { return moveItem("validation_cards", segmentId, id, dir); }
+export async function moveConcept(segmentId: string, id: string, dir: "up" | "down"): Promise<SaveResult> { return moveItem("validation_concepts", segmentId, id, dir); }
+
+/** Exclui só o que ninguém usou ainda; o banco recusa o resto (as respostas dos clientes não se perdem). */
+async function deleteItem(table: Table, segmentId: string, id: string, busyMessage: string): Promise<SaveResult> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(segmentId) || !isUuid(id)) return fail("Dados inválidos.");
+  const used = table === "validation_cards"
+    ? await supabase.from("validation_answers").select("interview_id", { count: "exact", head: true }).eq("card_id", id)
+    : await supabase.from("validation_reactions").select("interview_id", { count: "exact", head: true }).eq("concept_id", id);
+  if (used.error) return fail(denied(used.error));
+  if (used.count) return fail(busyMessage);
+  const { data, error } = await supabase.from(table).delete().eq("id", id).eq("segment_id", segmentId).select("id");
+  if (error) return fail(error.code === "23503" ? error.message : denied(error));
+  if (!data?.length) return fail(DENIED);
+  revalidatePath(`${base(segmentId)}/material`);
+  return { ok: true, savedAt: now() };
+}
+
+export async function deleteCard(segmentId: string, id: string): Promise<SaveResult> {
+  return deleteItem("validation_cards", segmentId, id, "Este cartão já tem respostas de entrevistas. Desative-o em vez de excluir.");
+}
+export async function deleteConcept(segmentId: string, id: string): Promise<SaveResult> {
+  return deleteItem("validation_concepts", segmentId, id, "Esta combinação já tem reações de entrevistas. Desative-a em vez de excluir.");
+}
+
 /* ---------- Entrevistas ---------- */
 
 /** Abre uma entrevista e vai direto para a tela dela. */

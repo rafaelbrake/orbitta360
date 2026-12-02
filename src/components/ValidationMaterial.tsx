@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { saveCard, saveConcept } from "@/app/actions/validation";
+import { deleteCard, deleteConcept, moveCard, moveConcept, saveCard, saveConcept } from "@/app/actions/validation";
+import { ConfirmSubmit } from "@/components/ConfirmSubmit";
 import { Icon } from "@/components/Icon";
+import type { SaveResult } from "@/app/actions/bu";
 import { OFFER_ROLES, OFFER_ROLE_LABEL, type OfferRole } from "@/lib/validation";
 import type { CardRow, ConceptRow, SegmentOffer } from "@/lib/validation-data";
 
@@ -10,17 +12,17 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   return <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">{label}{hint && <span className="font-normal text-(--ink-3)"> · {hint}</span>}</span>{children}</label>;
 }
 
-function Footer({ dirty, busy, error, onSave, label = "Salvar" }: { dirty: boolean; busy: boolean; error: string | null; onSave: () => void; label?: string }) {
+function Footer({ dirty, busy, error, onSave, label = "Salvar", existing = true }: { dirty: boolean; busy: boolean; error: string | null; onSave: () => void; label?: string; existing?: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
       <button type="button" className="btn btn-primary btn-sm" onClick={onSave} disabled={busy || !dirty}>{busy ? "Salvando…" : label}</button>
       {error && <span role="alert" className="text-sm font-semibold text-(--danger)">{error}</span>}
-      {!error && !dirty && !busy && <span className="inline-flex items-center gap-1 text-sm text-(--brand-800)"><Icon name="check_circle" size={16} />Salvo</span>}
+      {existing && !error && !dirty && !busy && <span className="inline-flex items-center gap-1 text-sm text-(--brand-800)"><Icon name="check_circle" size={16} />Salvo</span>}
     </div>
   );
 }
 
-function CardEditor({ segmentId, card, onSaved }: { segmentId: string; card: CardRow | null; onSaved: (c: CardRow) => void }) {
+function CardEditor({ segmentId, card, onSaved, onCancel }: { segmentId: string; card: CardRow | null; onSaved: (c: CardRow) => void; onCancel?: () => void }) {
   const blank = { text: "", roles: "", sources: "", active: true };
   const initial = card ? { text: card.text, roles: card.roles, sources: card.sources, active: card.active } : blank;
   const [saved, setSaved] = useState(initial);
@@ -46,7 +48,7 @@ function CardEditor({ segmentId, card, onSaved }: { segmentId: string; card: Car
   }
 
   return (
-    <div className={`card space-y-3 ${card && !card.active ? "opacity-70" : ""}`}>
+    <div className="space-y-3 border-t border-(--line) pt-3">
       <Field label={card ? "Cartão" : "Novo cartão"} hint="o texto que o cliente lê, na primeira pessoa e sem jargão">
         <textarea className="input min-h-20 w-full" value={v.text} maxLength={400} onChange={(e) => setV({ ...v, text: e.target.value })} />
       </Field>
@@ -55,14 +57,17 @@ function CardEditor({ segmentId, card, onSaved }: { segmentId: string; card: Car
         <Field label="Pitches que alimentam o cartão" hint="interno"><input className="input w-full" value={v.sources} maxLength={600} onChange={(e) => setV({ ...v, sources: e.target.value })} /></Field>
       </div>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.active} onChange={(e) => setV({ ...v, active: e.target.checked })} />Usar nas entrevistas</label>
-      <Footer dirty={dirty} busy={busy} error={error} onSave={save} label={card ? "Salvar cartão" : "Adicionar cartão"} />
+      <div className="flex flex-wrap items-center gap-3">
+        <Footer dirty={dirty} busy={busy} error={error} onSave={save} label={card ? "Salvar cartão" : "Adicionar cartão"} existing={!!card} />
+        {onCancel && <button type="button" className="btn btn-sm btn-ghost" onClick={onCancel}>{card ? "Fechar" : "Cancelar"}</button>}
+      </div>
     </div>
   );
 }
 
 interface OfferLine { offerId: string; role: OfferRole; label: string; blurb: string }
 
-function ConceptEditor({ segmentId, concept, cards, offers, onSaved }: { segmentId: string; concept: ConceptRow | null; cards: CardRow[]; offers: SegmentOffer[]; onSaved: (c: ConceptRow) => void }) {
+function ConceptEditor({ segmentId, concept, cards, offers, onSaved, onCancel }: { segmentId: string; concept: ConceptRow | null; cards: CardRow[]; offers: SegmentOffer[]; onSaved: (c: ConceptRow) => void; onCancel?: () => void }) {
   const blank = { title: "", cardId: "", forWhom: "", problem: "", howPoints: "", changes: "", names: "", active: true, offers: [] as OfferLine[] };
   const initial = concept ? { title: concept.title, cardId: concept.cardId ?? "", forWhom: concept.forWhom, problem: concept.problem, howPoints: concept.howPoints, changes: concept.changes, names: concept.names.join("\n"), active: concept.active,
     offers: concept.offers.filter((o) => o.active).map((o): OfferLine => ({ offerId: o.offerId, role: o.role, label: o.label, blurb: o.blurb })) } : blank;
@@ -94,7 +99,7 @@ function ConceptEditor({ segmentId, concept, cards, offers, onSaved }: { segment
   }
 
   return (
-    <div className={`card space-y-3 ${concept && !concept.active ? "opacity-70" : ""}`}>
+    <div className="space-y-3 border-t border-(--line) pt-3">
       <div className="grid gap-3 md:grid-cols-2">
         <Field label={concept ? "Combinação" : "Nova combinação"} hint="título curto, sem marca"><input className="input w-full" value={v.title} maxLength={200} onChange={(e) => setV({ ...v, title: e.target.value })} /></Field>
         <Field label="Aparece quando o cliente põe no topo o cartão" hint="opcional">
@@ -133,33 +138,172 @@ function ConceptEditor({ segmentId, concept, cards, offers, onSaved }: { segment
       </section>
       <p className="text-sm text-(--ink-3)">Os cartões de conceito não levam número, marca nem preço.</p>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.active} onChange={(e) => setV({ ...v, active: e.target.checked })} />Usar nas entrevistas</label>
-      <Footer dirty={dirty} busy={busy} error={error} onSave={save} label={concept ? "Salvar combinação" : "Adicionar combinação"} />
+      <div className="flex flex-wrap items-center gap-3">
+        <Footer dirty={dirty} busy={busy} error={error} onSave={save} label={concept ? "Salvar combinação" : "Adicionar combinação"} existing={!!concept} />
+        {onCancel && <button type="button" className="btn btn-sm btn-ghost" onClick={onCancel}>{concept ? "Fechar" : "Cancelar"}</button>}
+      </div>
     </div>
   );
 }
 
-/** Material das entrevistas: os cartões de dor e as combinações a testar. Cartões e combinações não se apagam; desmarque "Usar nas entrevistas". */
-export function ValidationMaterial({ segmentId, cards: c0, concepts: k0, offers }: { segmentId: string; cards: CardRow[]; concepts: ConceptRow[]; offers: SegmentOffer[] }) {
+function Badge({ children, tone = "neutral" }: { children: React.ReactNode; tone?: "neutral" | "warn" | "ok" }) {
+  const cls = tone === "warn" ? "bg-amber-100 text-amber-900" : tone === "ok" ? "bg-(--brand-50) text-(--brand-800)" : "bg-(--line) text-(--ink-2)";
+  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${cls}`}>{children}</span>;
+}
+
+/** Cabeçalho de um item: posição, título, situação e as ações (subir, descer, editar, desativar, excluir). */
+function ItemHeader({ n, total, title, active, usedIn, extra, kind, open, busy, error, onToggleOpen, onMove, onToggleActive, onDelete, onDuplicate }: {
+  n: number; total: number; title: string; active: boolean; usedIn: number; extra?: React.ReactNode; kind: "cartão" | "combinação"; open: boolean; busy: boolean; error: string | null;
+  onToggleOpen: () => void; onMove: (dir: "up" | "down") => void; onToggleActive: () => void; onDelete: () => Promise<void>; onDuplicate?: () => void;
+}) {
+  const fem = kind === "combinação";
+  const used = usedIn > 0;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="flex shrink-0 flex-col items-center">
+          <button type="button" className="btn btn-sm btn-icon" aria-label={`Subir ${kind}`} disabled={busy || n === 1} onClick={() => onMove("up")}><Icon name="keyboard_arrow_down" size={18} className="rotate-180" /></button>
+          <span className="text-xs tabular-nums text-(--ink-3)" aria-label={`Posição ${n} de ${total}`}>{n}</span>
+          <button type="button" className="btn btn-sm btn-icon" aria-label={`Descer ${kind}`} disabled={busy || n === total} onClick={() => onMove("down")}><Icon name="keyboard_arrow_down" size={18} /></button>
+        </div>
+        <div className="min-w-0 flex-1">
+          <h3 className={`text-base font-semibold ${active ? "text-(--forest)" : "text-(--ink-3)"}`}>{title || "(sem título)"}</h3>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {!active && <Badge tone="warn">{fem ? "Desativada" : "Desativado"} · fora das próximas entrevistas</Badge>}
+            {extra}
+            {used ? <Badge tone="ok">{fem ? "Usada" : "Usado"} em {usedIn} entrevista{usedIn === 1 ? "" : "s"}</Badge> : <Badge>{fem ? "Ainda não usada" : "Ainda não usado"}</Badge>}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="btn btn-sm" aria-expanded={open} onClick={onToggleOpen}><Icon name="edit" size={14} />{open ? "Fechar" : "Editar"}</button>
+          {onDuplicate && <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={onDuplicate}><Icon name="content_copy" size={14} />Duplicar</button>}
+          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={onToggleActive}>{active ? "Desativar" : "Reativar"}</button>
+          {used ? (
+            <span className="text-xs text-(--ink-3)">Não dá para excluir: já tem respostas. {active ? "Desative para tirar das próximas." : ""}</span>
+          ) : (
+            <form action={onDelete}>
+              <ConfirmSubmit className="btn btn-sm btn-ghost" danger confirmLabel="Excluir" title={`Excluir ${fem ? "esta" : "este"} ${kind}?`} message={`“${title}” sai do material e não dá para desfazer. ${fem ? "Ela ainda não foi usada" : "Ele ainda não foi usado"} em nenhuma entrevista.`}><Icon name="delete" size={14} />Excluir</ConfirmSubmit>
+            </form>
+          )}
+        </div>
+      </div>
+      {error && <p role="alert" className="text-sm font-semibold text-(--danger)">{error}</p>}
+    </div>
+  );
+}
+
+const move = <T,>(list: T[], from: number, to: number) => { const next = [...list]; [next[from], next[to]] = [next[to], next[from]]; return next; };
+
+interface Usage { cards: Record<string, number>; concepts: Record<string, number> }
+
+/**
+ * Material das entrevistas: os cartões de dor e as combinações a testar. Cria, altera, reordena, duplica e exclui.
+ * Só se exclui o que nenhuma entrevista usou; depois disso resta desativar (some das próximas entrevistas, os resultados ficam).
+ */
+export function ValidationMaterial({ segmentId, cards: c0, concepts: k0, offers, usage }: { segmentId: string; cards: CardRow[]; concepts: ConceptRow[]; offers: SegmentOffer[]; usage: Usage }) {
   const [cards, setCards] = useState(c0);
   const [concepts, setConcepts] = useState(k0);
+  const [open, setOpen] = useState<string | null>(null);
+  const [adding, setAdding] = useState<"card" | "concept" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
   const upsert = <T extends { id: string }>(list: T[], item: T) => (list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item]);
+  const errorOf = (id: string) => (problem?.id === id ? problem.text : null);
+
+  /** Roda uma ação do servidor; se falhar, mostra o motivo no item e não mexe na lista. */
+  async function run<T extends SaveResult>(id: string, act: () => Promise<T>, done: (r: T & { ok: true }) => void) {
+    setBusy(true); setProblem(null);
+    try {
+      const r = await act();
+      if (!r.ok) { setProblem({ id, text: r.error }); return; }
+      done(r as T & { ok: true });
+    } catch {
+      setProblem({ id, text: "Não foi possível concluir. Atualize a página e tente de novo." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const conceptValues = (c: ConceptRow, active: boolean, title = c.title) => ({ title, cardId: c.cardId, forWhom: c.forWhom, problem: c.problem, howPoints: c.howPoints, changes: c.changes, names: c.names, active,
+    offers: c.offers.filter((o) => o.active).map((o) => ({ offerId: o.offerId, role: o.role, label: o.label, blurb: o.blurb })) });
+
+  function moveCardAt(i: number, dir: "up" | "down") {
+    const to = dir === "up" ? i - 1 : i + 1;
+    run(cards[i].id, () => moveCard(segmentId, cards[i].id, dir), () => setCards((l) => move(l, i, to)));
+  }
+  function moveConceptAt(i: number, dir: "up" | "down") {
+    const to = dir === "up" ? i - 1 : i + 1;
+    run(concepts[i].id, () => moveConcept(segmentId, concepts[i].id, dir), () => setConcepts((l) => move(l, i, to)));
+  }
+  /** A cópia nasce desativada, para não entrar nas entrevistas antes de ser revista, e já abre para edição. */
+  function duplicate(c: ConceptRow) {
+    const title = `${c.title} (cópia)`.slice(0, 200);
+    run(c.id, () => saveConcept(segmentId, null, conceptValues(c, false, title)), (r) => {
+      if (!r.id) return;
+      setConcepts((l) => [...l, { ...c, id: r.id!, title, active: false, sort: 9999 }]);
+      setOpen(r.id);
+    });
+  }
 
   return (
-    <div className="space-y-8">
-      <section>
-        <h2 className="mb-1">Cartões de dor</h2>
-        <p className="mb-3 text-sm text-(--ink-2)">O cliente lê só o texto do cartão. Cargos e pitches são anotações internas.</p>
+    <div className="space-y-10">
+      <section aria-labelledby="h-concepts">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 id="h-concepts" className="mb-1">Combinações para testar</h2>
+            <p className="text-sm text-(--ink-2)">Ideias em construção que o cliente vê depois de ordenar os cartões. Os nomes são candidatos: o objetivo é ver qual ele entende e usa. A ordem da lista é a ordem em que aparecem (as ligadas ao cartão do topo sobem).</p>
+          </div>
+          {adding !== "concept" && <button type="button" className="btn btn-primary" onClick={() => { setAdding("concept"); setOpen(null); }}><Icon name="add" size={18} />Nova combinação</button>}
+        </div>
+        {adding === "concept" && (
+          <div className="card mb-3">
+            <ConceptEditor key={`novo-${concepts.length}`} segmentId={segmentId} concept={null} cards={cards} offers={offers} onSaved={(n) => { setConcepts((l) => upsert(l, n)); setAdding(null); }} onCancel={() => setAdding(null)} />
+          </div>
+        )}
+        {concepts.length === 0 && adding !== "concept" && <p className="rounded-xl border border-dashed border-(--line-strong) p-6 text-(--ink-3)">Nenhuma combinação ainda. Crie a primeira em “Nova combinação”.</p>}
         <div className="space-y-3">
-          {cards.map((c, i) => <CardEditor key={`${c.id}-${i}`} segmentId={segmentId} card={c} onSaved={(n) => setCards((l) => upsert(l, n))} />)}
-          <CardEditor key={`novo-${cards.length}`} segmentId={segmentId} card={null} onSaved={(n) => setCards((l) => upsert(l, n))} />
+          {concepts.map((c, i) => (
+            <article key={`${c.id}-${c.active}`} className={`card space-y-3 ${c.active ? "" : "opacity-80"}`}>
+              <ItemHeader
+                n={i + 1} total={concepts.length} title={c.title} active={c.active} usedIn={usage.concepts[c.id] ?? 0} kind="combinação" open={open === c.id} busy={busy} error={errorOf(c.id)}
+                extra={<Badge>{c.offers.filter((o) => o.active).length} oferta{c.offers.filter((o) => o.active).length === 1 ? "" : "s"}</Badge>}
+                onToggleOpen={() => setOpen(open === c.id ? null : c.id)} onMove={(d) => moveConceptAt(i, d)}
+                onToggleActive={() => run(c.id, () => saveConcept(segmentId, c.id, conceptValues(c, !c.active)), () => setConcepts((l) => l.map((x) => (x.id === c.id ? { ...x, active: !c.active } : x))))}
+                onDelete={async () => { await run(c.id, () => deleteConcept(segmentId, c.id), () => { setConcepts((l) => l.filter((x) => x.id !== c.id)); setOpen(null); }); }}
+                onDuplicate={() => duplicate(c)}
+              />
+              {open === c.id && <ConceptEditor segmentId={segmentId} concept={c} cards={cards} offers={offers} onSaved={(n) => setConcepts((l) => upsert(l, n))} onCancel={() => setOpen(null)} />}
+            </article>
+          ))}
         </div>
       </section>
-      <section>
-        <h2 className="mb-1">Combinações para testar</h2>
-        <p className="mb-3 text-sm text-(--ink-2)">Ideias em construção que o cliente vê depois de ordenar os cartões. Os nomes são candidatos: o objetivo é ver qual ele entende e usa.</p>
+
+      <section aria-labelledby="h-cards">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 id="h-cards" className="mb-1">Cartões de dor</h2>
+            <p className="text-sm text-(--ink-2)">O cliente lê só o texto do cartão. Cargos e pitches são anotações internas.</p>
+          </div>
+          {adding !== "card" && <button type="button" className="btn btn-primary" onClick={() => { setAdding("card"); setOpen(null); }}><Icon name="add" size={18} />Novo cartão</button>}
+        </div>
+        {adding === "card" && (
+          <div className="card mb-3">
+            <CardEditor key={`novo-${cards.length}`} segmentId={segmentId} card={null} onSaved={(n) => { setCards((l) => upsert(l, n)); setAdding(null); }} onCancel={() => setAdding(null)} />
+          </div>
+        )}
+        {cards.length === 0 && adding !== "card" && <p className="rounded-xl border border-dashed border-(--line-strong) p-6 text-(--ink-3)">Nenhum cartão ainda. Crie o primeiro em “Novo cartão”.</p>}
         <div className="space-y-3">
-          {concepts.map((c) => <ConceptEditor key={c.id} segmentId={segmentId} concept={c} cards={cards} offers={offers} onSaved={(n) => setConcepts((l) => upsert(l, n))} />)}
-          <ConceptEditor key={`novo-${concepts.length}`} segmentId={segmentId} concept={null} cards={cards} offers={offers} onSaved={(n) => setConcepts((l) => upsert(l, n))} />
+          {cards.map((c, i) => (
+            <article key={`${c.id}-${c.active}`} className={`card space-y-3 ${c.active ? "" : "opacity-80"}`}>
+              <ItemHeader
+                n={i + 1} total={cards.length} title={c.text.length > 120 ? `${c.text.slice(0, 120)}…` : c.text} active={c.active} usedIn={usage.cards[c.id] ?? 0} kind="cartão" open={open === c.id} busy={busy} error={errorOf(c.id)}
+                onToggleOpen={() => setOpen(open === c.id ? null : c.id)} onMove={(d) => moveCardAt(i, d)}
+                onToggleActive={() => run(c.id, () => saveCard(segmentId, c.id, { text: c.text, roles: c.roles, sources: c.sources, active: !c.active }), () => setCards((l) => l.map((x) => (x.id === c.id ? { ...x, active: !c.active } : x))))}
+                onDelete={async () => { await run(c.id, () => deleteCard(segmentId, c.id), () => { setCards((l) => l.filter((x) => x.id !== c.id)); setOpen(null); }); }}
+              />
+              {open === c.id && <CardEditor segmentId={segmentId} card={c} onSaved={(n) => setCards((l) => upsert(l, n))} onCancel={() => setOpen(null)} />}
+            </article>
+          ))}
         </div>
       </section>
     </div>
