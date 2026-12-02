@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { flash } from "@/lib/flash";
 import { requireProfile } from "@/lib/session";
 import {
-  clip, isBuyMode, isMakesSense, isPosition, isReviewStatus, type AnswerRow, type BuyMode, type MakesSense, type ReviewStatus,
+  clip, isBuyMode, isMakesSense, isOfferRole, isPosition, isReviewStatus, isSameDecider, isVerdict, type AnswerRow, type BuyMode, type MakesSense, type OfferRole, type ReviewStatus, type SameDecider, type Verdict,
 } from "@/lib/validation";
 import type { SaveResult } from "@/app/actions/bu";
 
@@ -56,28 +56,57 @@ export async function saveCard(segmentId: string, id: string | null, v: CardInpu
   return { ok: true, savedAt: now(), id: ins.data[0].id as string };
 }
 
-export interface ConceptInput { title: string; cardId: string | null; forWhom: string; problem: string; howPoints: string; changes: string; names: string[]; active: boolean }
+export interface ConceptOfferInput { offerId: string; role: OfferRole; label: string; blurb: string }
+export interface ConceptInput { title: string; cardId: string | null; forWhom: string; problem: string; howPoints: string; changes: string; names: string[]; active: boolean; offers: ConceptOfferInput[] }
 
-/** Cria (id = null) ou atualiza uma combinação a testar. */
+/** Liga as ofertas à combinação (na ordem recebida) e desativa as que saíram da lista. As reações já dadas ficam. */
+async function syncConceptOffers(supabase: Awaited<ReturnType<typeof requireProfile>>["supabase"], segmentId: string, conceptId: string, offers: ConceptOfferInput[]): Promise<string | null> {
+  const seen = new Set<string>();
+  const rows = [];
+  for (const o of offers) {
+    if (!isUuid(o?.offerId) || !isOfferRole(o.role)) return "Dados inválidos.";
+    if (seen.has(o.offerId)) continue;
+    seen.add(o.offerId);
+    rows.push({ concept_id: conceptId, offer_id: o.offerId, segment_id: segmentId, role: o.role, label: clip(o.label, 200), blurb: clip(o.blurb, 400), sort: rows.length, active: true });
+  }
+  if (rows.length) {
+    const up = await supabase.from("validation_concept_offers").upsert(rows, { onConflict: "concept_id,offer_id" }).select("offer_id");
+    if (up.error) return denied(up.error);
+  }
+  const cur = await supabase.from("validation_concept_offers").select("offer_id").eq("concept_id", conceptId).eq("active", true);
+  if (cur.error) return denied(cur.error);
+  const gone = (cur.data ?? []).map((r) => r.offer_id as string).filter((id) => !seen.has(id));
+  if (gone.length) {
+    const off = await supabase.from("validation_concept_offers").update({ active: false }).eq("concept_id", conceptId).in("offer_id", gone);
+    if (off.error) return denied(off.error);
+  }
+  return null;
+}
+
+/** Cria (id = null) ou atualiza uma combinação a testar, com as ofertas que a compõem. */
 export async function saveConcept(segmentId: string, id: string | null, v: ConceptInput): Promise<SaveResult & { id?: string }> {
   const { supabase } = await requireProfile();
-  if (!isUuid(segmentId) || (id !== null && !isUuid(id)) || (v.cardId !== null && !isUuid(v.cardId))) return fail("Dados inválidos.");
+  if (!isUuid(segmentId) || (id !== null && !isUuid(id)) || (v.cardId !== null && !isUuid(v.cardId)) || !Array.isArray(v.offers)) return fail("Dados inválidos.");
   const title = clip(v.title, 200);
   if (!title) return fail("Escreva o título da combinação.");
   const names = [...new Set((Array.isArray(v.names) ? v.names : []).map((n) => clip(n, 200)).filter(Boolean))].slice(0, 4);
   const row = { title, card_id: v.cardId, for_whom: clip(v.forWhom, 400), problem: clip(v.problem, 600), how_points: clip(v.howPoints, 1200), changes: clip(v.changes, 600), names, active: v.active !== false };
+  let conceptId = id;
   if (id) {
     const { data, error } = await supabase.from("validation_concepts").update(row).eq("id", id).eq("segment_id", segmentId).select("id");
     if (error) return fail(denied(error));
     if (!data?.length) return fail(DENIED);
-    return { ok: true, savedAt: now(), id };
+  } else {
+    const { data: last } = await supabase.from("validation_concepts").select("sort").eq("segment_id", segmentId).order("sort", { ascending: false }).limit(1);
+    const sort = ((last?.[0]?.sort as number | undefined) ?? 0) + 1;
+    const ins = await supabase.from("validation_concepts").insert({ segment_id: segmentId, sort, ...row }).select("id");
+    if (ins.error) return fail(denied(ins.error));
+    if (!ins.data?.length) return fail(DENIED);
+    conceptId = ins.data[0].id as string;
   }
-  const { data: last } = await supabase.from("validation_concepts").select("sort").eq("segment_id", segmentId).order("sort", { ascending: false }).limit(1);
-  const sort = ((last?.[0]?.sort as number | undefined) ?? 0) + 1;
-  const ins = await supabase.from("validation_concepts").insert({ segment_id: segmentId, sort, ...row }).select("id");
-  if (ins.error) return fail(denied(ins.error));
-  if (!ins.data?.length) return fail(DENIED);
-  return { ok: true, savedAt: now(), id: ins.data[0].id as string };
+  const problem = await syncConceptOffers(supabase, segmentId, conceptId!, v.offers);
+  if (problem) return fail(problem);
+  return { ok: true, savedAt: now(), id: conceptId! };
 }
 
 /* ---------- Entrevistas ---------- */
@@ -146,20 +175,36 @@ export async function saveBoard(interviewId: string, answers: AnswerRow[]): Prom
   return { ok: true, savedAt: now() };
 }
 
-export interface ReactionInput { makesSense: MakesSense | null; buyMode: BuyMode | null; buyer: string; barrier: string; missing: string; preferredName: string; ownName: string }
+export interface OfferReactionInput { verdict: Verdict | null; decider: string; note: string }
+export interface ReactionInput { makesSense: MakesSense | null; buyMode: BuyMode | null; sameDecider: SameDecider | null; buyer: string; barrier: string; missing: string; preferredName: string; ownName: string; offers: Record<string, OfferReactionInput> }
 
-/** Reação do cliente a uma combinação (autosave). */
+/** Reação do cliente a uma combinação e a cada oferta dela (autosave). Oferta sem nenhuma resposta não ocupa linha. */
 export async function saveReaction(interviewId: string, conceptId: string, v: ReactionInput): Promise<SaveResult> {
   const { supabase } = await requireProfile();
   if (!isUuid(interviewId) || !isUuid(conceptId)) return fail("Dados inválidos.");
-  if ((v.makesSense !== null && !isMakesSense(v.makesSense)) || (v.buyMode !== null && !isBuyMode(v.buyMode))) return fail("Dados inválidos.");
+  if ((v.makesSense !== null && !isMakesSense(v.makesSense)) || (v.buyMode !== null && !isBuyMode(v.buyMode)) || (v.sameDecider !== null && !isSameDecider(v.sameDecider))) return fail("Dados inválidos.");
+  const offers = Object.entries(v.offers ?? {});
+  const keep = [], drop: string[] = [];
+  for (const [offerId, o] of offers) {
+    if (!isUuid(offerId) || (o.verdict !== null && !isVerdict(o.verdict))) return fail("Dados inválidos.");
+    if (o.verdict === null && !clip(o.decider, 300) && !clip(o.note, 600)) drop.push(offerId);
+    else keep.push({ interview_id: interviewId, concept_id: conceptId, offer_id: offerId, verdict: o.verdict, decider: clip(o.decider, 300), note: clip(o.note, 600), updated_at: now() });
+  }
   const { data, error } = await supabase.from("validation_reactions").upsert({
-    interview_id: interviewId, concept_id: conceptId, makes_sense: v.makesSense, buy_mode: v.buyMode,
+    interview_id: interviewId, concept_id: conceptId, makes_sense: v.makesSense, buy_mode: v.buyMode, same_decider: v.sameDecider,
     buyer: clip(v.buyer, 400), barrier: clip(v.barrier, 600), missing: clip(v.missing, 600),
     preferred_name: clip(v.preferredName, 200), own_name: clip(v.ownName, 200), updated_at: now(),
   }, { onConflict: "interview_id,concept_id" }).select("concept_id");
   if (error) return fail(denied(error));
   if (!data?.length) return fail(DENIED);
+  if (keep.length) {
+    const up = await supabase.from("validation_offer_reactions").upsert(keep, { onConflict: "interview_id,concept_id,offer_id" });
+    if (up.error) return fail(denied(up.error));
+  }
+  if (drop.length) {
+    const del = await supabase.from("validation_offer_reactions").delete().eq("interview_id", interviewId).eq("concept_id", conceptId).in("offer_id", drop);
+    if (del.error) return fail(denied(del.error));
+  }
   return { ok: true, savedAt: now() };
 }
 

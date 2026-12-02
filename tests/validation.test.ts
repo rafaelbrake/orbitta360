@@ -83,13 +83,27 @@ describe("resultados", () => {
   });
 
   it("resume as reações: faz sentido, como compraria, votos de nome e as palavras do cliente", () => {
-    const r = (o: Partial<Parameters<typeof summarizeConcepts>[1][number]>) => ({ interviewId: "i1", conceptId: "k", makesSense: null, buyMode: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "", ...o });
+    const r = (o: Partial<Parameters<typeof summarizeConcepts>[1][number]>) => ({ interviewId: "i1", conceptId: "k", makesSense: null, buyMode: null, sameDecider: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "", ...o });
     const [s] = summarizeConcepts(["k"], [
       r({ makesSense: "sim", buyMode: "partes", preferredName: "B", buyer: "TI e Qualidade" }),
       r({ interviewId: "i2", makesSense: "em_parte", buyMode: "junto", preferredName: "B", ownName: "Paciente certo", barrier: "verba" }),
       r({ interviewId: "i9", makesSense: "nao", preferredName: "A" }), // fora
     ], new Set(["i1", "i2"]));
     expect(s).toMatchObject({ reactions: 2, sense: { sim: 1, em_parte: 1, nao: 0 }, buy: { junto: 1, partes: 1, nao_sei: 0 }, nameVotes: { B: 2 }, ownNames: ["Paciente certo"], buyers: ["TI e Qualidade"], barriers: ["verba"] });
+  });
+
+  it("por oferta da combinação: mantém, tiraria, não sei, e quem decide; e se a decisão é da mesma pessoa", () => {
+    const r = (interviewId: string, sameDecider: "mesma" | "diferentes" | null) => ({ interviewId, conceptId: "k", makesSense: null, buyMode: null, sameDecider, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "" });
+    const o = (interviewId: string, offerId: string, verdict: "faz_sentido" | "tirar" | "nao_sei" | null, decider = "", note = "") => ({ interviewId, conceptId: "k", offerId, verdict, decider, note });
+    const [s] = summarizeConcepts(["k"], [r("i1", "diferentes"), r("i2", "diferentes"), r("i3", "mesma"), r("i9", "mesma")], new Set(["i1", "i2", "i3"]), [
+      o("i1", "etiquetas", "faz_sentido", "Suprimentos"), o("i2", "etiquetas", "faz_sentido", "Enfermagem"), o("i3", "etiquetas", "nao_sei"),
+      o("i1", "endpoints", "tirar", "TI", "não é nosso assunto aqui"), o("i2", "endpoints", "tirar"), o("i9", "endpoints", "tirar"), // i9 não concluída
+      { ...o("i1", "ribbons", null), decider: " " },
+    ]);
+    expect(s.same).toEqual({ mesma: 1, diferentes: 2, nao_sei: 0 });
+    expect(s.offers.etiquetas).toEqual({ fazSentido: 2, tirar: 0, naoSei: 1, deciders: ["Suprimentos", "Enfermagem"], notes: [] });
+    expect(s.offers.endpoints).toEqual({ fazSentido: 0, tirar: 2, naoSei: 0, deciders: ["TI"], notes: ["não é nosso assunto aqui"] });
+    expect(s.offers.ribbons).toEqual({ fazSentido: 0, tirar: 0, naoSei: 0, deciders: [], notes: [] });
   });
 
   it("meta de cinco entrevistas concluídas", () => {
@@ -113,11 +127,13 @@ describe("revisão das dores e textos", () => {
 
 describe("relatório em Markdown", () => {
   const cards = [{ id: "a", sort: 1, text: "Paciente identificado errado", roles: "Qualidade", sources: "Etiquetas", active: true }, { id: "b", sort: 2, text: "Sistema fora do ar", roles: "", sources: "", active: true }];
-  const concepts = [{ id: "k", sort: 1, cardId: "a", title: "Paciente Seguro", forWhom: "", problem: "", howPoints: "", changes: "", names: ["A", "B"], active: true }];
+  const concepts = [{ id: "k", sort: 1, cardId: "a", title: "Paciente Seguro", forWhom: "", problem: "", howPoints: "", changes: "", names: ["A", "B"], active: true,
+    offers: [{ offerId: "o1", name: "Cibersegurança - Gestão de Endpoints e Ativos", buCode: "CYB", role: "complemento" as const, label: "Gestão de computadores", blurb: "", description: "", active: true, sort: 1 }, { offerId: "o2", name: "Etiquetas", buCode: "LBL", role: "entrada" as const, label: "", blurb: "", description: "", active: true, sort: 0 }] }];
   const iv = (o: Partial<Parameters<typeof buildReport>[0]["interviews"][number]> = {}) => ({ id: "i1", heldOn: "2026-12-10", role: "Gerente de TI", orgType: "Hospital", orgSize: "", status: "concluida" as const, openNotes: "", quotes: "“fica parado”\nnão sabemos quanto custa", followUp: "Falar com a Qualidade", conductor: "Líder", createdAt: "", ...o });
   const stats = (n: number) => ({
     cardStats: summarizeCards(["a", "b"], [{ interviewId: "i1", ...ans("a", "acontece", 1, "toda semana") }, { interviewId: "i1", ...ans("b", "nao_acontece") }], new Set(["i1"])).slice(0, n),
-    conceptStats: summarizeConcepts(["k"], [{ interviewId: "i1", conceptId: "k", makesSense: "sim", buyMode: "partes", buyer: "TI", barrier: "", missing: "", preferredName: "B", ownName: "Paciente certo" }], new Set(["i1"])),
+    conceptStats: summarizeConcepts(["k"], [{ interviewId: "i1", conceptId: "k", makesSense: "sim", buyMode: "partes", sameDecider: "diferentes", buyer: "TI", barrier: "", missing: "", preferredName: "B", ownName: "Paciente certo" }], new Set(["i1"]),
+      [{ interviewId: "i1", conceptId: "k", offerId: "o1", verdict: "tirar", decider: "Jurídico", note: "" }, { interviewId: "i1", conceptId: "k", offerId: "o2", verdict: "faz_sentido", decider: "", note: "" }]),
   });
 
   it("traz dores, combinações, nomes e frases, sem nome de cliente", () => {
@@ -132,6 +148,9 @@ describe("relatório em Markdown", () => {
     expect(md).toContain("“Paciente certo”");
     expect(md).toContain("“fica parado” (Gerente de TI, Hospital)");
     expect(md).toContain("Falar com a Qualidade");
+    expect(md).toContain("Quem decide: A mesma pessoa decide tudo 0 · Pessoas diferentes decidem 1");
+    expect(md).toContain("  - Gestão de computadores: faz sentido 0 · tiraria 1 · não sei 0 · decide: Jurídico");
+    expect(md).toContain("  - Etiquetas: faz sentido 1 · tiraria 0 · não sei 0");
   });
 
   it("sem entrevistas concluídas, avisa em vez de montar tabelas vazias", () => {

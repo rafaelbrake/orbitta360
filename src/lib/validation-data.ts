@@ -1,9 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { effectivePitch, type PitchData } from "@/lib/book";
-import { painBand, type AnswerRow, type BuyMode, type MakesSense, type PainBand, type Position, type ReactionRow, type ReviewStatus } from "@/lib/validation";
+import { painBand, type AnswerRow, type BuyMode, type MakesSense, type OfferReactionRow, type OfferRole, type PainBand, type Position, type ReactionRow, type ReviewStatus, type SameDecider, type Verdict } from "@/lib/validation";
 
 export interface CardRow { id: string; sort: number; text: string; roles: string; sources: string; active: boolean }
-export interface ConceptRow { id: string; sort: number; cardId: string | null; title: string; forWhom: string; problem: string; howPoints: string; changes: string; names: string[]; active: boolean }
+/** Oferta que compõe uma combinação. `description` é a da própria oferta, usada quando não há texto próprio para o cliente. */
+export interface ConceptOffer { offerId: string; name: string; buCode: string; role: OfferRole; label: string; blurb: string; description: string; active: boolean; sort: number }
+export interface ConceptRow { id: string; sort: number; cardId: string | null; title: string; forWhom: string; problem: string; howPoints: string; changes: string; names: string[]; active: boolean; offers: ConceptOffer[] }
+/** Oferta em Foco ou Apoio no segmento, para escolher na combinação. */
+export interface SegmentOffer { id: string; name: string; buCode: string; level: "foco" | "apoio" }
 export interface InterviewRow {
   id: string; heldOn: string; role: string; orgType: string; orgSize: string; status: "em_andamento" | "concluida";
   openNotes: string; quotes: string; followUp: string; conductor: string; createdAt: string;
@@ -21,12 +25,33 @@ export async function loadCards(supabase: SupabaseClient, segmentId: string): Pr
   return ((data ?? []) as Row[]).map((r) => ({ id: r.id as string, sort: Number(r.sort), text: str(r.text), roles: str(r.roles), sources: str(r.sources), active: r.active !== false }));
 }
 
-export async function loadConcepts(supabase: SupabaseClient, segmentId: string): Promise<ConceptRow[]> {
-  const { data } = await supabase.from("validation_concepts").select("id,sort,card_id,title,for_whom,problem,how_points,changes,names,active").eq("segment_id", segmentId).order("sort").order("created_at");
-  return ((data ?? []) as Row[]).map((r) => ({
+export async function loadConcepts(supabase: SupabaseClient, segmentId: string, buCodeById: ReadonlyMap<string, string>): Promise<ConceptRow[]> {
+  const [cR, oR] = await Promise.all([
+    supabase.from("validation_concepts").select("id,sort,card_id,title,for_whom,problem,how_points,changes,names,active").eq("segment_id", segmentId).order("sort").order("created_at"),
+    supabase.from("validation_concept_offers").select("concept_id,offer_id,role,label,blurb,sort,active").eq("segment_id", segmentId).order("sort"),
+  ]);
+  const links = (oR.data ?? []) as Row[];
+  const ids = [...new Set(links.map((l) => l.offer_id as string))];
+  const { data: offerRows } = ids.length ? await supabase.from("offers").select("id,name,description,bu_id").in("id", ids) : { data: [] };
+  const offer = new Map(((offerRows ?? []) as Row[]).map((o) => [o.id as string, o]));
+  return ((cR.data ?? []) as Row[]).map((r) => ({
     id: r.id as string, sort: Number(r.sort), cardId: (r.card_id as string | null) ?? null, title: str(r.title), forWhom: str(r.for_whom), problem: str(r.problem),
     howPoints: str(r.how_points), changes: str(r.changes), names: Array.isArray(r.names) ? (r.names as string[]) : [], active: r.active !== false,
+    offers: links.filter((l) => l.concept_id === r.id && offer.has(l.offer_id as string)).map((l): ConceptOffer => {
+      const o = offer.get(l.offer_id as string)!;
+      return { offerId: l.offer_id as string, name: str(o.name), buCode: buCodeById.get(o.bu_id as string) ?? "—", role: l.role === "entrada" ? "entrada" : "complemento", label: str(l.label), blurb: str(l.blurb), description: str(o.description), active: l.active !== false, sort: Number(l.sort) };
+    }),
   }));
+}
+
+/** Ofertas em Foco ou Apoio no segmento (as que podem entrar numa combinação). */
+export async function loadSegmentOffers(supabase: SupabaseClient, segmentId: string, buCodeById: ReadonlyMap<string, string>): Promise<SegmentOffer[]> {
+  const prio = await supabase.from("segment_priorities").select("offer_id,level").eq("segment_id", segmentId).in("level", ["foco", "apoio"]);
+  const level = new Map(((prio.data ?? []) as Row[]).map((r) => [r.offer_id as string, r.level as "foco" | "apoio"]));
+  if (!level.size) return [];
+  const { data } = await supabase.from("offers").select("id,name,bu_id").in("id", [...level.keys()]);
+  return ((data ?? []) as Row[]).map((o) => ({ id: o.id as string, name: str(o.name), buCode: buCodeById.get(o.bu_id as string) ?? "—", level: level.get(o.id as string)! }))
+    .sort((a, b) => a.buCode.localeCompare(b.buCode) || a.name.localeCompare(b.name, "pt-BR"));
 }
 
 const INTERVIEW_COLS = "id,held_on,role,org_type,org_size,status,open_notes,quotes,follow_up,conductor,created_at";
@@ -55,11 +80,17 @@ export async function loadAnswers(supabase: SupabaseClient, interviewIds: string
 
 export async function loadReactions(supabase: SupabaseClient, interviewIds: string[]): Promise<ReactionRow[]> {
   if (!interviewIds.length) return [];
-  const { data } = await supabase.from("validation_reactions").select("interview_id,concept_id,makes_sense,buy_mode,buyer,barrier,missing,preferred_name,own_name").in("interview_id", interviewIds);
+  const { data } = await supabase.from("validation_reactions").select("interview_id,concept_id,makes_sense,buy_mode,same_decider,buyer,barrier,missing,preferred_name,own_name").in("interview_id", interviewIds);
   return ((data ?? []) as Row[]).map((r) => ({
-    interviewId: r.interview_id as string, conceptId: r.concept_id as string, makesSense: (r.makes_sense as MakesSense | null) ?? null, buyMode: (r.buy_mode as BuyMode | null) ?? null,
+    interviewId: r.interview_id as string, conceptId: r.concept_id as string, makesSense: (r.makes_sense as MakesSense | null) ?? null, buyMode: (r.buy_mode as BuyMode | null) ?? null, sameDecider: (r.same_decider as SameDecider | null) ?? null,
     buyer: str(r.buyer), barrier: str(r.barrier), missing: str(r.missing), preferredName: str(r.preferred_name), ownName: str(r.own_name),
   }));
+}
+
+export async function loadOfferReactions(supabase: SupabaseClient, interviewIds: string[]): Promise<OfferReactionRow[]> {
+  if (!interviewIds.length) return [];
+  const { data } = await supabase.from("validation_offer_reactions").select("interview_id,concept_id,offer_id,verdict,decider,note").in("interview_id", interviewIds);
+  return ((data ?? []) as Row[]).map((r) => ({ interviewId: r.interview_id as string, conceptId: r.concept_id as string, offerId: r.offer_id as string, verdict: (r.verdict as Verdict | null) ?? null, decider: str(r.decider), note: str(r.note) }));
 }
 
 /**

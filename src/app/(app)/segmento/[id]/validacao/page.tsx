@@ -8,9 +8,9 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { BackLink, Notice, PageHeader, ProgressBar, Tabs } from "@/components/ui";
 import { requireSegmentAccess } from "@/lib/segment-data";
 import {
-  BUY_MODE_LABEL, BUY_MODES, GOAL, MAKES_SENSE, MAKES_SENSE_LABEL, TOP, progressOf, quoteLines, summarizeCards, summarizeConcepts,
+  BUY_MODE_LABEL, BUY_MODES, GOAL, MAKES_SENSE, MAKES_SENSE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, TOP, progressOf, quoteLines, summarizeCards, summarizeConcepts,
 } from "@/lib/validation";
-import { loadAnswers, loadCards, loadConcepts, loadInterviews, loadReactions, loadReviewRows } from "@/lib/validation-data";
+import { loadAnswers, loadCards, loadConcepts, loadInterviews, loadOfferReactions, loadReactions, loadReviewRows } from "@/lib/validation-data";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 const brDate = (iso: string) => (iso ? new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(`${iso}T00:00:00Z`)) : "");
@@ -25,12 +25,13 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
 
   const buCode = new Map(config.bus.map((b) => [b.id, b.code]));
   const [cardsAll, conceptsAll, interviews, review] = await Promise.all([
-    loadCards(supabase, id), loadConcepts(supabase, id), loadInterviews(supabase, id), loadReviewRows(supabase, id, buCode),
+    loadCards(supabase, id), loadConcepts(supabase, id, buCode), loadInterviews(supabase, id), loadReviewRows(supabase, id, buCode),
   ]);
   const cards = cardsAll.filter((c) => c.active);
   const concepts = conceptsAll.filter((c) => c.active);
   const concluded = interviews.filter((i) => i.status === "concluida");
-  const [answers, reactions] = await Promise.all([loadAnswers(supabase, interviews.map((i) => i.id)), loadReactions(supabase, interviews.map((i) => i.id))]);
+  const ivIds = interviews.map((i) => i.id);
+  const [answers, reactions, offerReactions] = await Promise.all([loadAnswers(supabase, ivIds), loadReactions(supabase, ivIds), loadOfferReactions(supabase, ivIds)]);
   const progress = progressOf(concluded.length);
   const bandC = review.filter((r) => r.band === "C");
   const reviewedC = bandC.filter((r) => r.status !== "pendente").length;
@@ -134,7 +135,7 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
           cards={cards} concepts={concepts}
           concluded={concluded}
           cardStats={summarizeCards(cards.map((c) => c.id), answers, new Set(concluded.map((i) => i.id)))}
-          conceptStats={summarizeConcepts(concepts.map((c) => c.id), reactions, new Set(concluded.map((i) => i.id)))}
+          conceptStats={summarizeConcepts(concepts.map((c) => c.id), reactions, new Set(concluded.map((i) => i.id)), offerReactions)}
         />
       )}
     </div>
@@ -150,6 +151,7 @@ function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptSt
   const text = new Map(cards.map((c) => [c.id, c.text]));
   const ranked = [...cardStats].filter((s) => s.answered > 0).sort((a, b) => b.top - a.top || b.acontece - a.acontece || (a.meanRank ?? 99) - (b.meanRank ?? 99));
   const title = new Map(concepts.map((c) => [c.id, c.title]));
+  const offerName = new Map(concepts.flatMap((c) => c.offers.map((o): [string, string] => [`${c.id}|${o.offerId}`, o.label.trim() || o.name])));
   const quotes = concluded.flatMap((i) => quoteLines(i.quotes).map((q) => ({ q, who: [i.role, i.orgType].filter(Boolean).join(", ") })));
   return (
     <div className="space-y-6">
@@ -190,6 +192,16 @@ function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptSt
                   <h3 className="text-base font-semibold text-(--forest)">{title.get(s.conceptId)} <span className="font-normal text-(--ink-3)">· {s.reactions} reaç{s.reactions === 1 ? "ão" : "ões"}</span></h3>
                   <p><b>Faz sentido:</b> {MAKES_SENSE.map((k) => `${MAKES_SENSE_LABEL[k]} ${s.sense[k]}`).join(" · ")}</p>
                   <p><b>Compraria:</b> {BUY_MODES.map((k) => `${BUY_MODE_LABEL[k]} ${s.buy[k]}`).join(" · ")}</p>
+                  {s.same.mesma + s.same.diferentes + s.same.nao_sei > 0 && <p><b>Quem decide:</b> {SAME_DECIDER.map((k) => `${SAME_DECIDER_LABEL[k]} ${s.same[k]}`).join(" · ")}</p>}
+                  {Object.keys(s.offers).length > 0 && (
+                    <div><b>Por oferta:</b>
+                      <ul className="m-0 mt-1 grid gap-1 pl-5">
+                        {Object.entries(s.offers).map(([offerId, o]) => (
+                          <li key={offerId}>{offerName.get(`${s.conceptId}|${offerId}`) ?? "Oferta"}: faz sentido {o.fazSentido} · <span className={o.tirar > 0 ? "font-semibold text-red-800" : ""}>tiraria {o.tirar}</span> · não sei {o.naoSei}{o.deciders.length > 0 && <span className="text-(--ink-3)"> · decide: {o.deciders.join("; ")}</span>}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {votes.length > 0 && <p><b>Nome preferido:</b> {votes.map(([name, v]) => `${name} (${v})`).join(" · ")}</p>}
                   {s.ownNames.length > 0 && <p><b>Como o cliente chamaria:</b> {s.ownNames.map((x) => `“${x}”`).join(", ")}</p>}
                   {s.buyers.length > 0 && <p><b>Quem compraria:</b> {s.buyers.join("; ")}</p>}

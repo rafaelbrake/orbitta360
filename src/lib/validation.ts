@@ -23,6 +23,21 @@ export type BuyMode = (typeof BUY_MODES)[number];
 export const BUY_MODE_LABEL: Record<BuyMode, string> = { junto: "Tudo junto", partes: "Em partes", nao_sei: "Não sei" };
 export const isBuyMode = (v: unknown): v is BuyMode => typeof v === "string" && (BUY_MODES as readonly string[]).includes(v);
 
+export const VERDICTS = ["faz_sentido", "tirar", "nao_sei"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+export const VERDICT_LABEL: Record<Verdict, string> = { faz_sentido: "Faz sentido no pacote", tirar: "Tiraria do pacote", nao_sei: "Não sei" };
+export const isVerdict = (v: unknown): v is Verdict => typeof v === "string" && (VERDICTS as readonly string[]).includes(v);
+
+export const SAME_DECIDER = ["mesma", "diferentes", "nao_sei"] as const;
+export type SameDecider = (typeof SAME_DECIDER)[number];
+export const SAME_DECIDER_LABEL: Record<SameDecider, string> = { mesma: "A mesma pessoa decide tudo", diferentes: "Pessoas diferentes decidem", nao_sei: "Não sei" };
+export const isSameDecider = (v: unknown): v is SameDecider => typeof v === "string" && (SAME_DECIDER as readonly string[]).includes(v);
+
+export const OFFER_ROLES = ["entrada", "complemento"] as const;
+export type OfferRole = (typeof OFFER_ROLES)[number];
+export const OFFER_ROLE_LABEL: Record<OfferRole, string> = { entrada: "Porta de entrada", complemento: "Complemento" };
+export const isOfferRole = (v: unknown): v is OfferRole => typeof v === "string" && (OFFER_ROLES as readonly string[]).includes(v);
+
 export const REVIEW_STATUS = ["pendente", "confirmada", "ajustada", "descartada"] as const;
 export type ReviewStatus = (typeof REVIEW_STATUS)[number];
 export const REVIEW_LABEL: Record<ReviewStatus, string> = { pendente: "A revisar", confirmada: "Dor confirmada", ajustada: "Dor ajustada", descartada: "Descartada" };
@@ -140,23 +155,40 @@ export function summarizeCards(cardIds: readonly string[], answers: readonly (An
   });
 }
 
-export interface ReactionRow { interviewId: string; conceptId: string; makesSense: MakesSense | null; buyMode: BuyMode | null; buyer: string; barrier: string; missing: string; preferredName: string; ownName: string }
+export interface OfferReactionRow { interviewId: string; conceptId: string; offerId: string; verdict: Verdict | null; decider: string; note: string }
+export interface ReactionRow { interviewId: string; conceptId: string; makesSense: MakesSense | null; buyMode: BuyMode | null; sameDecider: SameDecider | null; buyer: string; barrier: string; missing: string; preferredName: string; ownName: string }
 export interface ConceptStat {
   conceptId: string; reactions: number;
-  sense: Record<MakesSense, number>; buy: Record<BuyMode, number>;
+  sense: Record<MakesSense, number>; buy: Record<BuyMode, number>; same: Record<SameDecider, number>;
+  /** por oferta da combinação: o que os clientes disseram sobre mantê-la no pacote e quem decide a compra dela */
+  offers: Record<string, OfferStat>;
   nameVotes: Record<string, number>; ownNames: string[]; buyers: string[]; barriers: string[]; missing: string[];
 }
 
-export function summarizeConcepts(conceptIds: readonly string[], reactions: readonly ReactionRow[], interviewIds: ReadonlySet<string>): ConceptStat[] {
+export interface OfferStat { fazSentido: number; tirar: number; naoSei: number; deciders: string[]; notes: string[] }
+
+export function summarizeConcepts(conceptIds: readonly string[], reactions: readonly ReactionRow[], interviewIds: ReadonlySet<string>, offerReactions: readonly OfferReactionRow[] = []): ConceptStat[] {
   const filled = (v: string) => v.trim();
   return conceptIds.map((conceptId) => {
     const mine = reactions.filter((r) => r.conceptId === conceptId && interviewIds.has(r.interviewId));
     const nameVotes: Record<string, number> = {};
     for (const r of mine) if (filled(r.preferredName)) nameVotes[r.preferredName] = (nameVotes[r.preferredName] ?? 0) + 1;
+    const offers: Record<string, OfferStat> = {};
+    for (const o of offerReactions) {
+      if (o.conceptId !== conceptId || !interviewIds.has(o.interviewId)) continue;
+      const st = (offers[o.offerId] ??= { fazSentido: 0, tirar: 0, naoSei: 0, deciders: [], notes: [] });
+      if (o.verdict === "faz_sentido") st.fazSentido++;
+      else if (o.verdict === "tirar") st.tirar++;
+      else if (o.verdict === "nao_sei") st.naoSei++;
+      if (filled(o.decider)) st.deciders.push(filled(o.decider));
+      if (filled(o.note)) st.notes.push(filled(o.note));
+    }
     return {
       conceptId, reactions: mine.length,
       sense: { sim: mine.filter((r) => r.makesSense === "sim").length, em_parte: mine.filter((r) => r.makesSense === "em_parte").length, nao: mine.filter((r) => r.makesSense === "nao").length },
       buy: { junto: mine.filter((r) => r.buyMode === "junto").length, partes: mine.filter((r) => r.buyMode === "partes").length, nao_sei: mine.filter((r) => r.buyMode === "nao_sei").length },
+      same: { mesma: mine.filter((r) => r.sameDecider === "mesma").length, diferentes: mine.filter((r) => r.sameDecider === "diferentes").length, nao_sei: mine.filter((r) => r.sameDecider === "nao_sei").length },
+      offers,
       nameVotes,
       ownNames: mine.map((r) => filled(r.ownName)).filter(Boolean),
       buyers: mine.map((r) => filled(r.buyer)).filter(Boolean),

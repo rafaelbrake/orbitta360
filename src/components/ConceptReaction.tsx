@@ -1,13 +1,16 @@
 "use client";
 
 import { Icon } from "@/components/Icon";
-import type { ReactionInput } from "@/app/actions/validation";
-import { BUY_MODES, BUY_MODE_LABEL, MAKES_SENSE, MAKES_SENSE_LABEL, seededOrder, splitLines, type BuyMode, type MakesSense } from "@/lib/validation";
+import type { OfferReactionInput, ReactionInput } from "@/app/actions/validation";
+import { BUY_MODES, BUY_MODE_LABEL, MAKES_SENSE, MAKES_SENSE_LABEL, OFFER_ROLE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, VERDICTS, clip, seededOrder, splitLines, type BuyMode, type MakesSense, type SameDecider, type Verdict } from "@/lib/validation";
 import type { ConceptRow } from "@/lib/validation-data";
 
 export const NO_NAME = "Nenhum destes";
-export const emptyReaction = (): ReactionInput => ({ makesSense: null, buyMode: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "" });
-export const isFilled = (r: ReactionInput | undefined): boolean => !!r && (r.makesSense !== null || r.buyMode !== null || [r.buyer, r.barrier, r.missing, r.preferredName, r.ownName].some((t) => t.trim()));
+export const emptyReaction = (): ReactionInput => ({ makesSense: null, buyMode: null, sameDecider: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "", offers: {} });
+const emptyOffer = (): OfferReactionInput => ({ verdict: null, decider: "", note: "" });
+export const isFilled = (r: ReactionInput | undefined): boolean => !!r && (r.makesSense !== null || r.buyMode !== null || r.sameDecider !== null || [r.buyer, r.barrier, r.missing, r.preferredName, r.ownName].some((t) => t.trim())
+  || Object.values(r.offers).some((o) => o.verdict !== null || o.decider.trim() || o.note.trim()));
+const VERDICT_SHORT: Record<Verdict, string> = { faz_sentido: "Faz sentido", tirar: "Tiraria", nao_sei: "Não sei" };
 
 function Choice<T extends string>({ label, options, value, onPick, big = false }: { label: string; options: readonly { key: T; label: string }[]; value: T | null; onPick: (k: T | null) => void; big?: boolean }) {
   return (
@@ -29,6 +32,7 @@ function Choice<T extends string>({ label, options, value, onPick, big = false }
 export function ConceptReaction({ concept, seed, value, clientView, onChange }: { concept: ConceptRow; seed: string; value: ReactionInput; clientView: boolean; onChange: (r: ReactionInput) => void }) {
   const names = seededOrder(concept.names, seed);
   const points = splitLines(concept.howPoints);
+  const offers = concept.offers.filter((o) => o.active || value.offers[o.offerId]);
   const set = (patch: Partial<ReactionInput>) => onChange({ ...value, ...patch });
   const letter = (i: number) => String.fromCharCode(65 + i);
 
@@ -47,7 +51,42 @@ export function ConceptReaction({ concept, seed, value, clientView, onChange }: 
         {concept.changes && <section className="mt-4"><h4 className="eyebrow mb-1">O que muda</h4><p className="text-xl leading-snug">{concept.changes}</p></section>}
       </article>
 
-      <div className="space-y-5">
+      {offers.length > 0 && (
+        <section aria-label="Ofertas da combinação" className="lg:col-span-1">
+          <h4 className="mb-1 text-lg font-semibold text-(--forest)">O que compõe esta combinação</h4>
+          <p className="mb-3 text-sm text-(--ink-2)">Para cada parte: faz sentido estar neste pacote, ou vocês a tirariam?{!clientView && " Anote quem decidiria a compra de cada uma."}</p>
+          <div className="grid gap-3 md:grid-cols-2">
+            {offers.map((o) => {
+              const r = value.offers[o.offerId] ?? emptyOffer();
+              const text = o.blurb.trim() || clip(o.description, 220);
+              const setOffer = (patch: Partial<OfferReactionInput>) => onChange({ ...value, offers: { ...value.offers, [o.offerId]: { ...r, ...patch } } });
+              return (
+                <div key={o.offerId} className={`rounded-xl border bg-white p-3 ${r.verdict === "tirar" ? "border-red-300" : "border-(--line)"}`}>
+                  <div className="flex items-start gap-2">
+                    <h5 className="flex-1 text-lg font-semibold leading-snug text-(--forest)">{o.label.trim() || o.name}</h5>
+                    {!clientView && <span className={`badge ${o.role === "entrada" ? "bg-(--forest) text-white" : "bg-(--brand-100) text-(--brand-800)"}`}>{OFFER_ROLE_LABEL[o.role]}</span>}
+                  </div>
+                  {text && <p className="mt-1 text-base leading-snug text-(--ink-2)">{text}</p>}
+                  <div role="radiogroup" aria-label={`${o.label.trim() || o.name}: faz sentido no pacote?`} className="mt-2 flex flex-wrap gap-1.5">
+                    {VERDICTS.map((k) => (
+                      <button key={k} type="button" role="radio" aria-checked={r.verdict === k} onClick={() => setOffer({ verdict: r.verdict === k ? null : k })}
+                        className={`btn !min-h-10 !text-base !font-semibold ${r.verdict === k ? (k === "tirar" ? "!border-red-700 !bg-red-700 !text-white" : "!border-(--brand) !bg-(--brand) !text-white") : ""}`}>{VERDICT_SHORT[k]}</button>
+                    ))}
+                  </div>
+                  {!clientView && (
+                    <div className="mt-2 grid gap-2">
+                      <input className="input w-full text-sm" value={r.decider} maxLength={300} onChange={(e) => setOffer({ decider: e.target.value })} placeholder="Quem decide a compra disto (cargo ou área)" aria-label={`${o.name}: quem decide a compra`} />
+                      <input className="input w-full text-sm" value={r.note} maxLength={600} onChange={(e) => setOffer({ note: e.target.value })} placeholder="Comentário do cliente" aria-label={`${o.name}: comentário`} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <div className="space-y-5 lg:row-span-2 lg:col-start-2 lg:row-start-1">
         <section className="rounded-2xl border border-(--line) bg-white p-4">
           <h4 className="mb-2 text-lg font-semibold text-(--forest)">Isso faz sentido para vocês?</h4>
           <Choice<MakesSense> big label="Faz sentido?" options={MAKES_SENSE.map((k) => ({ key: k, label: MAKES_SENSE_LABEL[k] }))} value={value.makesSense} onPick={(k) => set({ makesSense: k })} />
@@ -77,6 +116,10 @@ export function ConceptReaction({ concept, seed, value, clientView, onChange }: 
             <h4 className="eyebrow">Anotações do condutor</h4>
             <div><span className="mb-1 block text-sm font-semibold text-(--forest)">Comprariam</span>
               <Choice<BuyMode> label="Como comprariam" options={BUY_MODES.map((k) => ({ key: k, label: BUY_MODE_LABEL[k] }))} value={value.buyMode} onPick={(k) => set({ buyMode: k })} /></div>
+            {concept.offers.length > 1 && (
+              <div><span className="mb-1 block text-sm font-semibold text-(--forest)">Quem decide</span>
+                <Choice<SameDecider> label="Quem decide a compra" options={SAME_DECIDER.map((k) => ({ key: k, label: SAME_DECIDER_LABEL[k] }))} value={value.sameDecider} onPick={(k) => set({ sameDecider: k })} /></div>
+            )}
             <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Quem compraria</span><input className="input w-full" value={value.buyer} maxLength={400} onChange={(e) => set({ buyer: e.target.value })} placeholder="Cargo ou área, nas palavras do cliente" /></label>
             <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">O que falta ou sobra</span><textarea className="input min-h-16 w-full" value={value.missing} maxLength={600} onChange={(e) => set({ missing: e.target.value })} /></label>
             <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">O que impediria de avançar</span><textarea className="input min-h-16 w-full" value={value.barrier} maxLength={600} onChange={(e) => set({ barrier: e.target.value })} /></label>

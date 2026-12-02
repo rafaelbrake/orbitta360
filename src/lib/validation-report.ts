@@ -1,5 +1,5 @@
 import {
-  BUY_MODE_LABEL, BUY_MODES, MAKES_SENSE, MAKES_SENSE_LABEL, TOP, quoteLines, type CardStat, type ConceptStat,
+  BUY_MODE_LABEL, BUY_MODES, MAKES_SENSE, MAKES_SENSE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, TOP, quoteLines, type CardStat, type ConceptStat,
 } from "@/lib/validation";
 import type { CardRow, ConceptRow, InterviewRow } from "@/lib/validation-data";
 
@@ -44,6 +44,15 @@ export function buildReport(input: {
       L.push(`### ${c?.title ?? "Combinação"}`, "", `Testada em ${s.reactions} entrevista${s.reactions === 1 ? "" : "s"}.`, "",
         `- Faz sentido: ${MAKES_SENSE.map((k) => `${MAKES_SENSE_LABEL[k]} ${s.sense[k]}`).join(" · ")}`,
         `- Compraria: ${BUY_MODES.map((k) => `${BUY_MODE_LABEL[k]} ${s.buy[k]}`).join(" · ")}`);
+      if (s.same.mesma + s.same.diferentes + s.same.nao_sei > 0) L.push(`- Quem decide: ${SAME_DECIDER.map((k) => `${SAME_DECIDER_LABEL[k]} ${s.same[k]}`).join(" · ")}`);
+      const parts = Object.entries(s.offers);
+      if (parts.length) {
+        L.push("- Por oferta:");
+        for (const [offerId, o] of parts) {
+          const of = c?.offers.find((x) => x.offerId === offerId);
+          L.push(`  - ${of ? of.label.trim() || of.name : "Oferta"}: faz sentido ${o.fazSentido} · tiraria ${o.tirar} · não sei ${o.naoSei}${o.deciders.length ? ` · decide: ${o.deciders.join("; ")}` : ""}${o.notes.length ? ` · comentários: ${o.notes.join("; ")}` : ""}`);
+        }
+      }
       const votes = Object.entries(s.nameVotes).sort((a, b) => b[1] - a[1]);
       if (votes.length) L.push(`- Nome preferido: ${votes.map(([name, v]) => `${name} (${v})`).join(" · ")}`);
       if (s.ownNames.length) L.push(`- Como o cliente chamaria: ${s.ownNames.map((x) => `“${x}”`).join(", ")}`);

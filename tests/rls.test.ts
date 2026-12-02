@@ -84,6 +84,7 @@ beforeAll(async () => {
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0018_pitch_scores.sql"), "utf8"));
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0019_segment_ai_texts.sql"), "utf8"));
   await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0020_client_validation.sql"), "utf8"));
+  await db.exec(readFileSync(path.join(__dirname, "../supabase/migrations/0021_validation_concept_offers.sql"), "utf8"));
 
   for (const b of bus) {
     const r = await sup<{ id: string }>("insert into bus (code,name,sort) values ($1,$2,$3) returning id", [b.code, b.name, b.sort]);
@@ -1588,5 +1589,44 @@ describe("validação com clientes: só a Diretoria e o líder do segmento, semp
     expect(await as(ID.diretor, "delete from validation_interviews where id=$1 returning 1", [interviewS])).toHaveLength(1);
     expect(await sup("select 1 from validation_answers where interview_id=$1", [interviewS])).toHaveLength(0);
     expect(await sup("select 1 from validation_reactions where interview_id=$1", [interviewS])).toHaveLength(0);
+  });
+});
+
+describe("ofertas das combinações (migration 0021)", () => {
+  const saude = () => segId["Saúde"];
+  const varejo = () => segId["Varejo (inclui Atacado)"];
+  let concept: string, conceptV: string, interview: string, offerA: string, offerB: string;
+
+  it("o líder liga ofertas à combinação do próprio segmento; a Diretoria também", async () => {
+    await sup("delete from segment_leaders where segment_id in ($1,$2)", [saude(), varejo()]);
+    await sup("insert into segment_leaders values ($1,$2)", [saude(), ID.diretor]);
+    await sup("insert into segment_leaders values ($1,$2)", [varejo(), ID.diretor2]);
+    [offerA, offerB] = (await sup<{ id: string }>("select id from offers order by name limit 2")).map((o) => o.id);
+    concept = (await as<{ id: string }>(ID.diretor, "insert into validation_concepts (segment_id,title) values ($1,'Paciente Seguro') returning id", [saude()]))[0].id;
+    conceptV = (await as<{ id: string }>(ID.admin, "insert into validation_concepts (segment_id,title) values ($1,'Loja') returning id", [varejo()]))[0].id;
+    expect(await as(ID.diretor, "insert into validation_concept_offers (concept_id,offer_id,segment_id,role) values ($1,$2,$3,'entrada') returning 1", [concept, offerA, saude()])).toHaveLength(1);
+    expect(await as(ID.admin, "insert into validation_concept_offers (concept_id,offer_id,segment_id) values ($1,$2,$3) returning 1", [concept, offerB, saude()])).toHaveLength(1);
+    await fails(ID.diretor, "insert into validation_concept_offers (concept_id,offer_id,segment_id,role) values ($1,$2,$3,'chefe')", [concept, offerB, saude()]);
+  });
+
+  it("não deixa ligar oferta a combinação de outro segmento nem em segmento alheio", async () => {
+    await fails(ID.diretor, "insert into validation_concept_offers (concept_id,offer_id,segment_id) values ($1,$2,$3)", [conceptV, offerA, saude()]); // combinação é do Varejo
+    await fails(ID.diretor, "insert into validation_concept_offers (concept_id,offer_id,segment_id) values ($1,$2,$3)", [conceptV, offerA, varejo()]); // segmento alheio
+    expect(await as(ID.diretor2, "select 1 from validation_concept_offers where concept_id=$1", [concept])).toHaveLength(0);
+    expect(await as(ID.diretor2, "update validation_concept_offers set active=false where concept_id=$1 returning 1", [concept])).toHaveLength(0);
+    await fails(ID.diretor, "delete from validation_concept_offers where concept_id=$1", [concept]); // desativa-se, não se apaga
+  });
+
+  it("reações por oferta: grava, só as ofertas da combinação, e some junto com a entrevista", async () => {
+    interview = (await as<{ id: string }>(ID.diretor, "insert into validation_interviews (segment_id,role) values ($1,'TI') returning id", [saude()]))[0].id;
+    await as(ID.diretor, "insert into validation_reactions (interview_id,concept_id,same_decider) values ($1,$2,'diferentes')", [interview, concept]);
+    expect(await as(ID.diretor, "insert into validation_offer_reactions (interview_id,concept_id,offer_id,verdict,decider) values ($1,$2,$3,'tirar','Jurídico') returning 1", [interview, concept, offerA])).toHaveLength(1);
+    await fails(ID.diretor, "insert into validation_reactions (interview_id,concept_id,same_decider) values ($1,$2,'talvez')", [interview, concept]);
+    await fails(ID.diretor, "insert into validation_offer_reactions (interview_id,concept_id,offer_id,verdict) values ($1,$2,$3,'quem sabe')", [interview, concept, offerB]);
+    const outra = (await sup<{ id: string }>("select id from offers where id not in ($1,$2) limit 1", [offerA, offerB]))[0].id;
+    await fails(ID.diretor, "insert into validation_offer_reactions (interview_id,concept_id,offer_id) values ($1,$2,$3)", [interview, concept, outra]); // oferta fora da combinação
+    expect(await as(ID.diretor2, "select 1 from validation_offer_reactions where interview_id=$1", [interview])).toHaveLength(0);
+    expect(await as(ID.diretor, "delete from validation_interviews where id=$1 returning 1", [interview])).toHaveLength(1);
+    expect(await sup("select 1 from validation_offer_reactions where interview_id=$1", [interview])).toHaveLength(0);
   });
 });
