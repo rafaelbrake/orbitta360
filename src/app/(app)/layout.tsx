@@ -10,12 +10,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const { supabase, profile } = await requireProfile();
 
   // Segmentos que o usuário lidera (qualquer perfil): ganham o item "Meu segmento" no menu
-  let ledItems: { href: string; label: string; icon: "target" }[] = [];
+  let ledItems: { href: string; label: string; icon: "target" | "compare_arrows" | "assignment" }[] = [];
   if (DIRECTORS_ENABLED) {
     const [leaders, segs] = await Promise.all([loadSegmentLeaders(supabase), supabase.from("segments").select("id,name,sort").eq("active", true).order("sort")]);
     ledItems = (segs.data ?? [])
       .filter((s) => (leaders.get(s.id as string) ?? []).includes(profile.id))
       .map((s) => ({ href: `/segmento/${s.id}`, label: `Meu segmento · ${s.name}`, icon: "target" as const }));
+    // quem lidera segmento cuida do material das entrevistas de validação dele
+    if (ledItems.length) ledItems.push({ href: "/admin/combinacoes", label: "Combinações", icon: "compare_arrows" }, { href: "/admin/cartoes", label: "Cartões de dor", icon: "assignment" });
   }
 
   const groups: NavGroup[] =
@@ -36,6 +38,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               { href: "/admin/usuarios", label: "Usuários", icon: "group" },
               { href: "/admin/bus", label: "BUs", icon: "inventory_2" },
               { href: "/admin/segmentos", label: "Segmentos", icon: "target" },
+              ...(DIRECTORS_ENABLED ? [{ href: "/admin/combinacoes", label: "Combinações", icon: "compare_arrows" as const }, { href: "/admin/cartoes", label: "Cartões de dor", icon: "assignment" as const }] : []),
             ],
           },
           {

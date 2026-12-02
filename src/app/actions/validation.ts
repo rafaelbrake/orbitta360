@@ -8,10 +8,12 @@ import {
   clip, isBuyMode, isMakesSense, isOfferRole, isPosition, isReviewStatus, isSameDecider, isVerdict, type AnswerRow, type BuyMode, type MakesSense, type OfferRole, type ReviewStatus, type SameDecider, type Verdict,
 } from "@/lib/validation";
 import type { SaveResult } from "@/app/actions/bu";
+import { parseCardForm, parseConceptForm } from "@/lib/validation-form";
 
 const DENIED = "Só a Diretoria Corporativa e o líder do segmento podem fazer isso.";
 const isUuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v);
 const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const isSort = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 9999;
 const now = () => new Date().toISOString();
 const denied = (e: { code?: string; message: string }) => (e.code === "42501" || /row-level security/i.test(e.message) ? DENIED : e.message);
 const fail = (error: string): SaveResult => ({ ok: false, error });
@@ -33,7 +35,7 @@ export async function saveReview(segmentId: string, offerId: string, v: { status
 
 /* ---------- Material: cartões e combinações ---------- */
 
-export interface CardInput { text: string; roles: string; sources: string; active: boolean }
+export interface CardInput { text: string; roles: string; sources: string; active: boolean; /** posição na lista; em branco, vai para o fim */ sort?: number | null }
 
 /** Cria (id = null) ou atualiza um cartão de dor. */
 export async function saveCard(segmentId: string, id: string | null, v: CardInput): Promise<SaveResult & { id?: string }> {
@@ -41,7 +43,8 @@ export async function saveCard(segmentId: string, id: string | null, v: CardInpu
   if (!isUuid(segmentId) || (id !== null && !isUuid(id))) return fail("Dados inválidos.");
   const text = clip(v.text, 400);
   if (!text) return fail("Escreva o texto do cartão.");
-  const row = { text, roles: clip(v.roles, 300), sources: clip(v.sources, 600), active: v.active !== false };
+  const row: Record<string, unknown> = { text, roles: clip(v.roles, 300), sources: clip(v.sources, 600), active: v.active !== false };
+  if (isSort(v.sort)) row.sort = v.sort;
   if (id) {
     const { data, error } = await supabase.from("validation_cards").update(row).eq("id", id).eq("segment_id", segmentId).select("id");
     if (error) return fail(denied(error));
@@ -49,15 +52,15 @@ export async function saveCard(segmentId: string, id: string | null, v: CardInpu
     return { ok: true, savedAt: now(), id };
   }
   const { data: last } = await supabase.from("validation_cards").select("sort").eq("segment_id", segmentId).order("sort", { ascending: false }).limit(1);
-  const sort = ((last?.[0]?.sort as number | undefined) ?? 0) + 1;
-  const ins = await supabase.from("validation_cards").insert({ segment_id: segmentId, sort, ...row }).select("id");
+  const sort = isSort(v.sort) ? v.sort : ((last?.[0]?.sort as number | undefined) ?? 0) + 1;
+  const ins = await supabase.from("validation_cards").insert({ segment_id: segmentId, ...row, sort }).select("id");
   if (ins.error) return fail(denied(ins.error));
   if (!ins.data?.length) return fail(DENIED);
   return { ok: true, savedAt: now(), id: ins.data[0].id as string };
 }
 
 export interface ConceptOfferInput { offerId: string; role: OfferRole; label: string; blurb: string }
-export interface ConceptInput { title: string; cardId: string | null; forWhom: string; problem: string; howPoints: string; changes: string; names: string[]; active: boolean; offers: ConceptOfferInput[] }
+export interface ConceptInput { title: string; cardId: string | null; forWhom: string; problem: string; howPoints: string; changes: string; names: string[]; active: boolean; offers: ConceptOfferInput[]; /** posição na lista; em branco, vai para o fim */ sort?: number | null }
 
 /** Liga as ofertas à combinação (na ordem recebida) e desativa as que saíram da lista. As reações já dadas ficam. */
 async function syncConceptOffers(supabase: Awaited<ReturnType<typeof requireProfile>>["supabase"], segmentId: string, conceptId: string, offers: ConceptOfferInput[]): Promise<string | null> {
@@ -90,7 +93,8 @@ export async function saveConcept(segmentId: string, id: string | null, v: Conce
   const title = clip(v.title, 200);
   if (!title) return fail("Escreva o título da combinação.");
   const names = [...new Set((Array.isArray(v.names) ? v.names : []).map((n) => clip(n, 200)).filter(Boolean))].slice(0, 4);
-  const row = { title, card_id: v.cardId, for_whom: clip(v.forWhom, 400), problem: clip(v.problem, 600), how_points: clip(v.howPoints, 1200), changes: clip(v.changes, 600), names, active: v.active !== false };
+  const row: Record<string, unknown> = { title, card_id: v.cardId, for_whom: clip(v.forWhom, 400), problem: clip(v.problem, 600), how_points: clip(v.howPoints, 1200), changes: clip(v.changes, 600), names, active: v.active !== false };
+  if (isSort(v.sort)) row.sort = v.sort;
   let conceptId = id;
   if (id) {
     const { data, error } = await supabase.from("validation_concepts").update(row).eq("id", id).eq("segment_id", segmentId).select("id");
@@ -98,8 +102,8 @@ export async function saveConcept(segmentId: string, id: string | null, v: Conce
     if (!data?.length) return fail(DENIED);
   } else {
     const { data: last } = await supabase.from("validation_concepts").select("sort").eq("segment_id", segmentId).order("sort", { ascending: false }).limit(1);
-    const sort = ((last?.[0]?.sort as number | undefined) ?? 0) + 1;
-    const ins = await supabase.from("validation_concepts").insert({ segment_id: segmentId, sort, ...row }).select("id");
+    const sort = isSort(v.sort) ? v.sort : ((last?.[0]?.sort as number | undefined) ?? 0) + 1;
+    const ins = await supabase.from("validation_concepts").insert({ segment_id: segmentId, ...row, sort }).select("id");
     if (ins.error) return fail(denied(ins.error));
     if (!ins.data?.length) return fail(DENIED);
     conceptId = ins.data[0].id as string;
@@ -111,52 +115,60 @@ export async function saveConcept(segmentId: string, id: string | null, v: Conce
 
 type Table = "validation_cards" | "validation_concepts";
 
-/** Sobe ou desce um item na ordem do segmento. A ordem é renumerada de 1 a N, então itens com a mesma posição não travam a troca. */
-async function moveItem(table: Table, segmentId: string, id: string, dir: "up" | "down"): Promise<SaveResult> {
-  const { supabase } = await requireProfile();
-  if (!isUuid(segmentId) || !isUuid(id) || (dir !== "up" && dir !== "down")) return fail("Dados inválidos.");
-  const { data, error } = await supabase.from(table).select("id,sort").eq("segment_id", segmentId).order("sort").order("created_at");
-  if (error) return fail(denied(error));
-  const list = (data ?? []).map((r) => ({ id: r.id as string, sort: Number(r.sort) }));
-  const from = list.findIndex((x) => x.id === id);
-  if (from < 0) return fail(DENIED);
-  const to = dir === "up" ? from - 1 : from + 1;
-  if (to < 0 || to >= list.length) return { ok: true, savedAt: now() };
-  [list[from], list[to]] = [list[to], list[from]];
-  for (const [i, item] of list.entries()) {
-    if (item.sort === i + 1) continue;
-    const up = await supabase.from(table).update({ sort: i + 1 }).eq("id", item.id).eq("segment_id", segmentId).select("id");
-    if (up.error) return fail(denied(up.error));
-    if (!up.data?.length) return fail(DENIED);
-  }
-  revalidatePath(`${base(segmentId)}/material`);
-  return { ok: true, savedAt: now() };
-}
-
-export async function moveCard(segmentId: string, id: string, dir: "up" | "down"): Promise<SaveResult> { return moveItem("validation_cards", segmentId, id, dir); }
-export async function moveConcept(segmentId: string, id: string, dir: "up" | "down"): Promise<SaveResult> { return moveItem("validation_concepts", segmentId, id, dir); }
-
 /** Exclui só o que ninguém usou ainda; o banco recusa o resto (as respostas dos clientes não se perdem). */
-async function deleteItem(table: Table, segmentId: string, id: string, busyMessage: string): Promise<SaveResult> {
+async function deleteItem(table: Table, segmentId: string, id: string): Promise<SaveResult> {
   const { supabase } = await requireProfile();
   if (!isUuid(segmentId) || !isUuid(id)) return fail("Dados inválidos.");
   const used = table === "validation_cards"
     ? await supabase.from("validation_answers").select("interview_id", { count: "exact", head: true }).eq("card_id", id)
     : await supabase.from("validation_reactions").select("interview_id", { count: "exact", head: true }).eq("concept_id", id);
   if (used.error) return fail(denied(used.error));
-  if (used.count) return fail(busyMessage);
+  if (used.count) return fail(table === "validation_cards" ? "Este cartão já tem respostas de entrevistas. Desative-o em vez de excluir." : "Esta combinação já tem reações de entrevistas. Desative-a em vez de excluir.");
   const { data, error } = await supabase.from(table).delete().eq("id", id).eq("segment_id", segmentId).select("id");
   if (error) return fail(error.code === "23503" ? error.message : denied(error));
   if (!data?.length) return fail(DENIED);
-  revalidatePath(`${base(segmentId)}/material`);
   return { ok: true, savedAt: now() };
 }
 
-export async function deleteCard(segmentId: string, id: string): Promise<SaveResult> {
-  return deleteItem("validation_cards", segmentId, id, "Este cartão já tem respostas de entrevistas. Desative-o em vez de excluir.");
+/* ---------- Formulários de cadastro (telas Combinações e Cartões de dor) ---------- */
+
+const CONCEPTS = "/admin/combinacoes";
+const CARDS = "/admin/cartoes";
+
+/** Cria ou atualiza uma combinação a partir do formulário de cadastro; os erros voltam ao formulário. */
+export async function saveConceptForm(fd: FormData) {
+  const { segmentId, id, input } = parseConceptForm(fd);
+  const form = id ? `${CONCEPTS}/${id}` : `${CONCEPTS}/novo?segmento=${segmentId}`;
+  const r = await saveConcept(segmentId, id, input);
+  if (!r.ok) flash(form, "erro", r.error);
+  revalidatePath(CONCEPTS);
+  revalidatePath(`${base(segmentId)}/entrevista`, "layout");
+  flash(id ? form : `${CONCEPTS}?segmento=${segmentId}`, "ok", id ? "Combinação atualizada." : "Combinação cadastrada.");
 }
-export async function deleteConcept(segmentId: string, id: string): Promise<SaveResult> {
-  return deleteItem("validation_concepts", segmentId, id, "Esta combinação já tem reações de entrevistas. Desative-a em vez de excluir.");
+
+export async function saveCardForm(fd: FormData) {
+  const { segmentId, id, input } = parseCardForm(fd);
+  const form = id ? `${CARDS}/${id}` : `${CARDS}/novo?segmento=${segmentId}`;
+  const r = await saveCard(segmentId, id, input);
+  if (!r.ok) flash(form, "erro", r.error);
+  revalidatePath(CARDS);
+  flash(id ? form : `${CARDS}?segmento=${segmentId}`, "ok", id ? "Cartão atualizado." : "Cartão cadastrado.");
+}
+
+export async function deleteConceptForm(fd: FormData) {
+  const segmentId = String(fd.get("segment_id")), id = String(fd.get("id"));
+  const r = await deleteItem("validation_concepts", segmentId, id);
+  if (!r.ok) flash(`${CONCEPTS}/${id}`, "erro", r.error);
+  revalidatePath(CONCEPTS);
+  flash(`${CONCEPTS}?segmento=${segmentId}`, "ok", "Combinação excluída.");
+}
+
+export async function deleteCardForm(fd: FormData) {
+  const segmentId = String(fd.get("segment_id")), id = String(fd.get("id"));
+  const r = await deleteItem("validation_cards", segmentId, id);
+  if (!r.ok) flash(`${CARDS}/${id}`, "erro", r.error);
+  revalidatePath(CARDS);
+  flash(`${CARDS}?segmento=${segmentId}`, "ok", "Cartão excluído.");
 }
 
 /* ---------- Entrevistas ---------- */

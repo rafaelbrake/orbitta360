@@ -46,7 +46,8 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
       <Flash ok={sp.ok} erro={sp.erro} />
       <BackLink href={`/segmento/${id}`}>Voltar ao segmento</BackLink>
       <PageHeader title={`Validação com clientes · ${segment.name}`} subtitle="Confirmar, corrigir ou descartar as dores dos pitches com quem vive o problema, e testar as combinações de ofertas e os nomes.">
-        <Link href={`${base}/material`} className="btn"><Icon name="edit" size={16} />Gerir combinações e cartões</Link>
+        <Link href={`/admin/combinacoes?segmento=${id}`} className="btn"><Icon name="edit" size={16} />Combinações</Link>
+        <Link href={`/admin/cartoes?segmento=${id}`} className="btn"><Icon name="edit" size={16} />Cartões de dor</Link>
       </PageHeader>
 
       <section aria-label="Andamento" className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -80,7 +81,7 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
         </div>
       </section>
 
-      {cards.length === 0 && <Notice tone="warn" className="mb-4">Ainda não há cartões de dor neste segmento. Cadastre em <Link href={`${base}/material`} className="font-semibold underline">Cartões e combinações</Link> antes de entrevistar.</Notice>}
+      {cards.length === 0 && <Notice tone="warn" className="mb-4">Ainda não há cartões de dor neste segmento. Cadastre em <Link href={`/admin/cartoes?segmento=${id}`} className="font-semibold underline">Cartões de dor</Link> antes de entrevistar.</Notice>}
 
       <Tabs current={tab} items={[{ key: "entrevistas", label: `Entrevistas (${interviews.length})`, href: base }, { key: "resultados", label: "Resultados", href: `${base}?tab=resultados` }]} />
 

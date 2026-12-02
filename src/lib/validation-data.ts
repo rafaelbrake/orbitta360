@@ -130,15 +130,44 @@ export async function loadReviewRows(supabase: SupabaseClient, segmentId: string
   }).sort((a, b) => order[a.band] - order[b.band] || (a.level === b.level ? 0 : a.level === "foco" ? -1 : 1) || a.name.localeCompare(b.name, "pt-BR"));
 }
 
-/** Em quantas entrevistas cada cartão e cada combinação já foi usado (decide se pode ser excluído ou só desativado). */
-export async function loadUsage(supabase: SupabaseClient, segmentId: string): Promise<{ cards: Record<string, number>; concepts: Record<string, number> }> {
-  const { data } = await supabase.from("validation_interviews").select("id").eq("segment_id", segmentId);
-  const ids = ((data ?? []) as Row[]).map((r) => r.id as string);
-  const [answers, reactions, offerReactions] = await Promise.all([loadAnswers(supabase, ids), loadReactions(supabase, ids), loadOfferReactions(supabase, ids)]);
-  const cards: Record<string, Set<string>> = {};
-  const concepts: Record<string, Set<string>> = {};
-  for (const a of answers) (cards[a.cardId] ??= new Set()).add(a.interviewId);
-  for (const r of [...reactions, ...offerReactions]) (concepts[r.conceptId] ??= new Set()).add(r.interviewId);
-  const count = (m: Record<string, Set<string>>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.size]));
-  return { cards: count(cards), concepts: count(concepts) };
+/** Linha das listas de cadastro (todas as combinações ou cartões que o usuário enxerga; o banco já limita por segmento). */
+export interface ConceptListRow { id: string; segmentId: string; sort: number; title: string; forWhom: string; active: boolean; offers: number; usedIn: number }
+export interface CardListRow { id: string; segmentId: string; sort: number; text: string; roles: string; active: boolean; usedIn: number }
+
+const countBy = (pairs: Row[], key: string) => {
+  const m = new Map<string, Set<string>>();
+  for (const r of pairs) { const k = r[key] as string; if (!m.has(k)) m.set(k, new Set()); m.get(k)!.add(r.interview_id as string); }
+  return new Map([...m].map(([k, v]) => [k, v.size]));
+};
+
+export async function loadConceptList(supabase: SupabaseClient): Promise<ConceptListRow[]> {
+  const [cR, oR, rR, orR] = await Promise.all([
+    supabase.from("validation_concepts").select("id,segment_id,sort,title,for_whom,active").order("sort").order("created_at"),
+    supabase.from("validation_concept_offers").select("concept_id").eq("active", true),
+    supabase.from("validation_reactions").select("concept_id,interview_id"),
+    supabase.from("validation_offer_reactions").select("concept_id,interview_id"),
+  ]);
+  const offerCount = new Map<string, number>();
+  for (const l of (oR.data ?? []) as Row[]) offerCount.set(l.concept_id as string, (offerCount.get(l.concept_id as string) ?? 0) + 1);
+  const used = countBy([...((rR.data ?? []) as Row[]), ...((orR.data ?? []) as Row[])], "concept_id");
+  return ((cR.data ?? []) as Row[]).map((r) => ({ id: r.id as string, segmentId: r.segment_id as string, sort: Number(r.sort), title: str(r.title), forWhom: str(r.for_whom), active: r.active !== false, offers: offerCount.get(r.id as string) ?? 0, usedIn: used.get(r.id as string) ?? 0 }));
+}
+
+export async function loadCardList(supabase: SupabaseClient): Promise<CardListRow[]> {
+  const [cR, aR] = await Promise.all([
+    supabase.from("validation_cards").select("id,segment_id,sort,text,roles,active").order("sort").order("created_at"),
+    supabase.from("validation_answers").select("card_id,interview_id"),
+  ]);
+  const used = countBy((aR.data ?? []) as Row[], "card_id");
+  return ((cR.data ?? []) as Row[]).map((r) => ({ id: r.id as string, segmentId: r.segment_id as string, sort: Number(r.sort), text: str(r.text), roles: str(r.roles), active: r.active !== false, usedIn: used.get(r.id as string) ?? 0 }));
+}
+
+/** Em quantas entrevistas um cartão ou uma combinação já foi usado (decide se pode ser excluído ou só desativado). */
+export async function loadItemUsage(supabase: SupabaseClient, kind: "card" | "concept", id: string): Promise<number> {
+  if (kind === "card") {
+    const { data } = await supabase.from("validation_answers").select("interview_id").eq("card_id", id);
+    return new Set(((data ?? []) as Row[]).map((r) => r.interview_id as string)).size;
+  }
+  const [a, b] = await Promise.all([supabase.from("validation_reactions").select("interview_id").eq("concept_id", id), supabase.from("validation_offer_reactions").select("interview_id").eq("concept_id", id)]);
+  return new Set([...((a.data ?? []) as Row[]), ...((b.data ?? []) as Row[])].map((r) => r.interview_id as string)).size;
 }
