@@ -4,13 +4,15 @@ import { ConfirmSubmit } from "@/components/ConfirmSubmit";
 import { Flash } from "@/components/Flash";
 import { Icon } from "@/components/Icon";
 import { StatTile } from "@/components/StatTile";
+import { SurveyCampaigns } from "@/components/SurveyCampaigns";
 import { SubmitButton } from "@/components/SubmitButton";
 import { BackLink, Notice, PageHeader, ProgressBar, Tabs } from "@/components/ui";
 import { requireSegmentAccess } from "@/lib/segment-data";
 import {
-  BUY_MODE_LABEL, BUY_MODES, GOAL, MAKES_SENSE, MAKES_SENSE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, TOP, progressOf, quoteLines, summarizeCards, summarizeConcepts,
+  BUY_MODE_LABEL, BUY_MODES, GOAL, MAKES_SENSE, MAKES_SENSE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, TOP, groupByProfile, progressOf, quoteLines, summarizeCards, summarizeConcepts, topCards,
+  type ProfileGroup,
 } from "@/lib/validation";
-import { loadAnswers, loadCards, loadConcepts, loadInterviews, loadOfferReactions, loadReactions, loadReviewRows } from "@/lib/validation-data";
+import { loadAnswers, loadCards, loadConcepts, loadInterviews, loadOfferReactions, loadReactions, loadReviewRows, loadSurveyContacts, loadSurveys } from "@/lib/validation-data";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 const brDate = (iso: string) => (iso ? new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(`${iso}T00:00:00Z`)) : "");
@@ -20,17 +22,23 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
   const { id } = await params;
   const sp = await searchParams;
   const { supabase, config, segment } = await requireSegmentAccess(id);
-  const tab = sp.tab === "resultados" ? "resultados" : "entrevistas";
+  const tab = sp.tab === "resultados" ? "resultados" : sp.tab === "pesquisa" ? "pesquisa" : "entrevistas";
+  const origem = sp.origem === "pesquisa" ? "pesquisa" : sp.origem === "todas" ? "todas" : "entrevistas";
   const base = `/segmento/${id}/validacao`;
 
   const buCode = new Map(config.bus.map((b) => [b.id, b.code]));
-  const [cardsAll, conceptsAll, interviews, review] = await Promise.all([
-    loadCards(supabase, id), loadConcepts(supabase, id, buCode), loadInterviews(supabase, id), loadReviewRows(supabase, id, buCode),
+  const [cardsAll, conceptsAll, everyone, review, surveys, contacts] = await Promise.all([
+    loadCards(supabase, id), loadConcepts(supabase, id, buCode), loadInterviews(supabase, id), loadReviewRows(supabase, id, buCode), loadSurveys(supabase, id), loadSurveyContacts(supabase, id),
   ]);
   const cards = cardsAll.filter((c) => c.active);
   const concepts = conceptsAll.filter((c) => c.active);
+  // a meta de entrevistas e a lista de entrevistas contam só as conduzidas; a pesquisa por link tem a sua própria aba
+  const interviews = everyone.filter((i) => i.source === "entrevista");
+  const responses = everyone.filter((i) => i.source === "pesquisa");
   const concluded = interviews.filter((i) => i.status === "concluida");
-  const ivIds = interviews.map((i) => i.id);
+  const pool = origem === "pesquisa" ? responses : origem === "todas" ? everyone : interviews;
+  const poolDone = pool.filter((i) => i.status === "concluida");
+  const ivIds = everyone.map((i) => i.id);
   const [answers, reactions, offerReactions] = await Promise.all([loadAnswers(supabase, ivIds), loadReactions(supabase, ivIds), loadOfferReactions(supabase, ivIds)]);
   const progress = progressOf(concluded.length);
   const bandC = review.filter((r) => r.band === "C");
@@ -39,6 +47,7 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
   for (const a of answers) answersBy.set(a.interviewId, (answersBy.get(a.interviewId) ?? 0) + 1);
   const reactionsBy = new Map<string, number>();
   for (const r of reactions) reactionsBy.set(r.interviewId, (reactionsBy.get(r.interviewId) ?? 0) + 1);
+  const answered = new Map(everyone.map((i) => [i.id, { cards: answersBy.get(i.id) ?? 0, concepts: reactionsBy.get(i.id) ?? 0 }]));
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(new Date());
 
   return (
@@ -83,9 +92,11 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
 
       {cards.length === 0 && <Notice tone="warn" className="mb-4">Ainda não há cartões de dor neste segmento. Cadastre em <Link href={`/admin/cartoes?segmento=${id}`} className="font-semibold underline">Cartões de dor</Link> antes de entrevistar.</Notice>}
 
-      <Tabs current={tab} items={[{ key: "entrevistas", label: `Entrevistas (${interviews.length})`, href: base }, { key: "resultados", label: "Resultados", href: `${base}?tab=resultados` }]} />
+      <Tabs current={tab} items={[{ key: "entrevistas", label: `Entrevistas (${interviews.length})`, href: base }, { key: "pesquisa", label: `Pesquisa por link (${responses.length})`, href: `${base}?tab=pesquisa` }, { key: "resultados", label: "Resultados", href: `${base}?tab=resultados` }]} />
 
-      {tab === "entrevistas" ? (
+      {tab === "pesquisa" ? (
+        <SurveyCampaigns segmentId={id} segmentName={segment.name} surveys={surveys} responses={responses} contacts={contacts} cardCount={cards.length} conceptCount={concepts.length} answered={answered} />
+      ) : tab === "entrevistas" ? (
         <div className="space-y-5">
           <form action={startInterview} className="card">
             <input type="hidden" name="segment_id" value={id} />
@@ -134,31 +145,52 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
         <Results
           segmentBase={base}
           cards={cards} concepts={concepts}
-          concluded={concluded}
-          cardStats={summarizeCards(cards.map((c) => c.id), answers, new Set(concluded.map((i) => i.id)))}
-          conceptStats={summarizeConcepts(concepts.map((c) => c.id), reactions, new Set(concluded.map((i) => i.id)), offerReactions)}
+          concluded={poolDone}
+          origem={origem} counts={{ entrevistas: concluded.length, pesquisa: responses.filter((i) => i.status === "concluida").length }}
+          cardStats={summarizeCards(cards.map((c) => c.id), answers, new Set(poolDone.map((i) => i.id)))}
+          conceptStats={summarizeConcepts(concepts.map((c) => c.id), reactions, new Set(poolDone.map((i) => i.id)), offerReactions)}
+          profiles={[
+            { title: "Por tipo de instituição", groups: groupByProfile(poolDone, "orgType", cards.map((c) => c.id), answers) },
+            { title: "Por porte", groups: groupByProfile(poolDone, "orgSize", cards.map((c) => c.id), answers) },
+            { title: "Por estado", groups: groupByProfile(poolDone, "region", cards.map((c) => c.id), answers) },
+          ]}
         />
       )}
     </div>
   );
 }
 
-function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptStats }: {
+const ORIGEM_LABEL = { entrevistas: "Entrevistas", pesquisa: "Pesquisa por link", todas: "Todas" } as const;
+
+function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptStats, origem, counts, profiles }: {
   segmentBase: string; cards: Awaited<ReturnType<typeof loadCards>>; concepts: Awaited<ReturnType<typeof loadConcepts>>; concluded: Awaited<ReturnType<typeof loadInterviews>>;
   cardStats: ReturnType<typeof summarizeCards>; conceptStats: ReturnType<typeof summarizeConcepts>;
+  origem: keyof typeof ORIGEM_LABEL; counts: { entrevistas: number; pesquisa: number }; profiles: { title: string; groups: ProfileGroup[] }[];
 }) {
   const n = concluded.length;
-  if (n === 0) return <p className="rounded-xl border border-dashed border-(--line-strong) p-6 text-(--ink-3)">Os resultados aparecem aqui quando houver entrevistas concluídas.</p>;
+  const chips = (
+    <nav aria-label="Origem das respostas" className="flex flex-wrap items-center gap-2">
+      <span className="text-sm text-(--ink-3)">Origem:</span>
+      {(Object.keys(ORIGEM_LABEL) as (keyof typeof ORIGEM_LABEL)[]).map((k) => (
+        <Link key={k} href={`${segmentBase}?tab=resultados&origem=${k}`} aria-current={k === origem ? "page" : undefined}
+          className={`btn btn-sm ${k === origem ? "!border-(--brand) !bg-(--brand) !text-white" : ""}`}>{ORIGEM_LABEL[k]}{k !== "todas" ? ` (${counts[k]})` : ` (${counts.entrevistas + counts.pesquisa})`}</Link>
+      ))}
+    </nav>
+  );
+  if (n === 0) return <div className="space-y-4">{chips}<p className="rounded-xl border border-dashed border-(--line-strong) p-6 text-(--ink-3)">Os resultados aparecem aqui quando houver {origem === "pesquisa" ? "respostas enviadas" : "entrevistas concluídas"}.</p></div>;
   const text = new Map(cards.map((c) => [c.id, c.text]));
   const ranked = [...cardStats].filter((s) => s.answered > 0).sort((a, b) => b.top - a.top || b.acontece - a.acontece || (a.meanRank ?? 99) - (b.meanRank ?? 99));
   const title = new Map(concepts.map((c) => [c.id, c.title]));
   const offerName = new Map(concepts.flatMap((c) => c.offers.map((o): [string, string] => [`${c.id}|${o.offerId}`, o.label.trim() || o.name])));
   const quotes = concluded.flatMap((i) => quoteLines(i.quotes).map((q) => ({ q, who: [i.role, i.orgType].filter(Boolean).join(", ") })));
+  const missingPains = concluded.filter((i) => i.source === "pesquisa").flatMap((i) => (i.openNotes.trim() ? [{ q: i.openNotes.trim().replace(/\n+/g, " "), who: [i.role, i.orgType].filter(Boolean).join(", ") }] : []));
+  const g1 = (groups: ProfileGroup[]) => groups.some((g) => g.interviewIds.length < GOAL);
   return (
     <div className="space-y-6">
+      {chips}
       <div className="flex flex-wrap items-center gap-3">
-        <Notice tone="info" className="flex-1">Considera só as <b>{n}</b> entrevista{n === 1 ? "" : "s"} concluída{n === 1 ? "" : "s"}. “Entre os que mais pesam” = posição 1 a {TOP} na ordem do cliente.</Notice>
-        <a href={`${segmentBase}/relatorio`} className="btn btn-primary"><Icon name="download" size={18} />Baixar relatório (.md)</a>
+        <Notice tone="info" className="flex-1">Considera só as <b>{n}</b> {origem === "pesquisa" ? "resposta" : "entrevista"}{n === 1 ? "" : "s"} {origem === "pesquisa" ? "enviada" : "concluída"}{n === 1 ? "" : "s"}{origem === "todas" ? " (entrevistas e pesquisa juntas)" : ""}. “Entre os que mais pesam” = posição 1 a {TOP} na ordem de quem respondeu{origem !== "entrevistas" ? "; na pesquisa só as até " + TOP + " escolhidas recebem posição" : ""}.</Notice>
+        <a href={`${segmentBase}/relatorio?origem=${origem}`} className="btn btn-primary"><Icon name="download" size={18} />Baixar relatório (.md)</a>
       </div>
 
       <section>
@@ -212,6 +244,36 @@ function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptSt
               );
             })}
           </div>
+        </section>
+      )}
+
+      {profiles.filter((p) => p.groups.length > 1 || (p.groups.length === 1 && p.groups[0].key !== "Não informado")).map((p) => (
+        <section key={p.title}>
+          <h2 className="mb-2">{p.title}</h2>
+          <div className="card overflow-x-auto !p-0">
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-(--line) text-left text-(--ink-3)"><th className="px-4 py-2.5">Grupo</th><th className="px-4 py-2.5">Respostas</th><th className="px-4 py-2.5">O que mais pesa (quantos o puseram entre os {TOP} primeiros · quantos disseram que acontece)</th></tr></thead>
+              <tbody>
+                {p.groups.map((g) => (
+                  <tr key={g.key} className="border-b border-(--line) align-top last:border-0">
+                    <td className="px-4 py-2.5 font-semibold">{g.key}</td>
+                    <td className="px-4 py-2.5 tabular-nums">{g.interviewIds.length}</td>
+                    <td className="px-4 py-2.5">
+                      <ol className="m-0 grid gap-1 pl-5">{topCards(g.cards).map((s) => <li key={s.cardId}>{text.get(s.cardId)} <span className="text-(--ink-3) tabular-nums">· {s.top} · {s.acontece}/{s.answered}</span></li>)}</ol>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {g1(p.groups) && <p className="mt-1 text-xs text-(--ink-3)">Grupos com poucas respostas mostram uma tendência, não um resultado.</p>}
+        </section>
+      ))}
+
+      {missingPains.length > 0 && (
+        <section>
+          <h2 className="mb-2">Dores que não estavam nos cartões</h2>
+          <ul className="card m-0 grid gap-1.5 pl-9 text-sm">{missingPains.map((x, i) => <li key={i}>{x.q}{x.who && <span className="text-(--ink-3)"> ({x.who})</span>}</li>)}</ul>
         </section>
       )}
 

@@ -1,5 +1,5 @@
 import {
-  BUY_MODE_LABEL, BUY_MODES, MAKES_SENSE, MAKES_SENSE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, TOP, quoteLines, type CardStat, type ConceptStat,
+  BUY_MODE_LABEL, BUY_MODES, GOAL, MAKES_SENSE, MAKES_SENSE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, TOP, quoteLines, topCards, type CardStat, type ConceptStat, type ProfileGroup,
 } from "@/lib/validation";
 import type { CardRow, ConceptRow, InterviewRow } from "@/lib/validation-data";
 
@@ -12,12 +12,17 @@ const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : "�
  */
 export function buildReport(input: {
   segmentName: string; generatedOn: string; interviews: InterviewRow[]; cards: CardRow[]; concepts: ConceptRow[]; cardStats: CardStat[]; conceptStats: ConceptStat[];
+  /** quais respostas entram: só entrevistas (padrão), só a pesquisa por link ou as duas */
+  origem?: "entrevistas" | "pesquisa" | "todas";
+  /** cruzamentos por perfil (tipo de instituição, porte, estado) */
+  profiles?: { title: string; groups: ProfileGroup[] }[];
 }): string {
-  const { segmentName, generatedOn, interviews, cards, concepts, cardStats, conceptStats } = input;
+  const { segmentName, generatedOn, interviews, cards, concepts, cardStats, conceptStats, origem = "entrevistas", profiles = [] } = input;
   const n = interviews.length;
   const L: string[] = [];
-  L.push(`# Validação com clientes: ${segmentName}`, "", `_Uso interno · ${generatedOn} · ${n} entrevista${n === 1 ? "" : "s"} concluída${n === 1 ? "" : "s"}_`, "");
-  if (n === 0) return [...L, "Nenhuma entrevista concluída ainda.", ""].join("\n");
+  const unit = origem === "pesquisa" ? { one: "resposta enviada", many: "respostas enviadas" } : origem === "todas" ? { one: "resposta (entrevista ou pesquisa)", many: "respostas (entrevistas e pesquisa)" } : { one: "entrevista concluída", many: "entrevistas concluídas" };
+  L.push(`# Validação com clientes: ${segmentName}`, "", `_Uso interno · ${generatedOn} · ${n} ${n === 1 ? unit.one : unit.many}_`, "");
+  if (n === 0) return [...L, origem === "pesquisa" ? "Nenhuma resposta enviada ainda." : "Nenhuma entrevista concluída ainda.", ""].join("\n");
 
   const who = new Map<string, number>();
   for (const i of interviews) { const k = [i.role, i.orgType].filter(Boolean).join(", ") || "sem cargo informado"; who.set(k, (who.get(k) ?? 0) + 1); }
@@ -62,6 +67,16 @@ export function buildReport(input: {
       L.push("");
     }
   }
+
+  const text2 = new Map(cards.map((c) => [c.id, c.text]));
+  for (const p of profiles.filter((x) => x.groups.length > 1 || (x.groups.length === 1 && x.groups[0].key !== "Não informado"))) {
+    L.push(`## ${p.title}`, "", "| Grupo | Respostas | O que mais pesa (entre os que mais pesam · acontece/respondeu) |", "|---|---|---|");
+    for (const g of p.groups) L.push(`| ${cell(g.key)} | ${g.interviewIds.length} | ${topCards(g.cards).map((s) => `${cell(text2.get(s.cardId) ?? "")} (${s.top} · ${s.acontece}/${s.answered})`).join("<br>") || "—"} |`);
+    L.push("");
+    if (p.groups.some((g) => g.interviewIds.length < GOAL)) L.push("_Grupos com poucas respostas mostram uma tendência, não um resultado._", "");
+  }
+  const missingPains = interviews.filter((i) => i.source === "pesquisa" && i.openNotes.trim()).map((i) => `${i.openNotes.trim().replace(/\n+/g, " ")}${[i.role, i.orgType].filter(Boolean).length ? ` (${[i.role, i.orgType].filter(Boolean).join(", ")})` : ""}`);
+  if (missingPains.length) L.push("## Dores que não estavam nos cartões", "", ...missingPains.map((m) => `- ${m}`), "");
 
   const quotes = interviews.flatMap((i) => quoteLines(i.quotes).map((q) => ({ q, who: [i.role, i.orgType].filter(Boolean).join(", ") })));
   if (quotes.length) L.push("## Nas palavras do cliente", "", ...quotes.map((x) => `- “${x.q}”${x.who ? ` (${x.who})` : ""}`), "");

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { effectivePitch, type PitchData } from "@/lib/book";
-import { painBand, type AnswerRow, type BuyMode, type MakesSense, type OfferReactionRow, type OfferRole, type PainBand, type Position, type ReactionRow, type ReviewStatus, type SameDecider, type Verdict } from "@/lib/validation";
+import { painBand, type Source, type SurveyStatus, type AnswerRow, type BuyMode, type MakesSense, type OfferReactionRow, type OfferRole, type PainBand, type Position, type ReactionRow, type ReviewStatus, type SameDecider, type Verdict } from "@/lib/validation";
 
 export interface CardRow { id: string; sort: number; text: string; roles: string; sources: string; active: boolean }
 /** Oferta que compõe uma combinação. `description` é a da própria oferta, usada quando não há texto próprio para o cliente. */
@@ -11,6 +11,8 @@ export interface SegmentOffer { id: string; name: string; buCode: string; level:
 export interface InterviewRow {
   id: string; heldOn: string; role: string; orgType: string; orgSize: string; status: "em_andamento" | "concluida";
   openNotes: string; quotes: string; followUp: string; conductor: string; createdAt: string;
+  /** de onde veio: entrevista guiada ou pesquisa por link (com a campanha e o estado informado) */
+  source: Source; surveyId: string | null; region: string;
 }
 export interface ReviewRow {
   offerId: string; name: string; code: string | null; buCode: string; level: "foco" | "apoio";
@@ -54,11 +56,12 @@ export async function loadSegmentOffers(supabase: SupabaseClient, segmentId: str
     .sort((a, b) => a.buCode.localeCompare(b.buCode) || a.name.localeCompare(b.name, "pt-BR"));
 }
 
-const INTERVIEW_COLS = "id,held_on,role,org_type,org_size,status,open_notes,quotes,follow_up,conductor,created_at";
+const INTERVIEW_COLS = "id,held_on,role,org_type,org_size,status,open_notes,quotes,follow_up,conductor,created_at,source,survey_id,region";
 const toInterview = (r: Row): InterviewRow => ({
   id: r.id as string, heldOn: str(r.held_on), role: str(r.role), orgType: str(r.org_type), orgSize: str(r.org_size),
   status: r.status === "concluida" ? "concluida" : "em_andamento", openNotes: str(r.open_notes), quotes: str(r.quotes), followUp: str(r.follow_up),
   conductor: str(r.conductor), createdAt: str(r.created_at),
+  source: r.source === "pesquisa" ? "pesquisa" : "entrevista", surveyId: (r.survey_id as string | null) ?? null, region: str(r.region),
 });
 
 export async function loadInterviews(supabase: SupabaseClient, segmentId: string): Promise<InterviewRow[]> {
@@ -170,4 +173,23 @@ export async function loadItemUsage(supabase: SupabaseClient, kind: "card" | "co
   }
   const [a, b] = await Promise.all([supabase.from("validation_reactions").select("interview_id").eq("concept_id", id), supabase.from("validation_offer_reactions").select("interview_id").eq("concept_id", id)]);
   return new Set([...((a.data ?? []) as Row[]), ...((b.data ?? []) as Row[])].map((r) => r.interview_id as string)).size;
+}
+
+/** Campanha da pesquisa por link. */
+export interface SurveyRow {
+  id: string; token: string; label: string; intro: string; orgTypes: string; orgSizes: string; askRegion: boolean; status: SurveyStatus; createdAt: string;
+}
+export interface SurveyContactRow { id: string; surveyId: string; contact: string; wantsResult: boolean; wantsTalk: boolean; createdAt: string }
+
+export async function loadSurveys(supabase: SupabaseClient, segmentId: string): Promise<SurveyRow[]> {
+  const { data } = await supabase.from("validation_surveys").select("id,token,label,intro,org_types,org_sizes,ask_region,status,created_at").eq("segment_id", segmentId).order("created_at", { ascending: false });
+  return ((data ?? []) as Row[]).map((r) => ({
+    id: r.id as string, token: str(r.token), label: str(r.label), intro: str(r.intro), orgTypes: str(r.org_types), orgSizes: str(r.org_sizes),
+    askRegion: r.ask_region !== false, status: r.status === "encerrada" ? "encerrada" : "aberta", createdAt: str(r.created_at),
+  }));
+}
+
+export async function loadSurveyContacts(supabase: SupabaseClient, segmentId: string): Promise<SurveyContactRow[]> {
+  const { data } = await supabase.from("validation_survey_contacts").select("id,survey_id,contact,wants_result,wants_talk,created_at").eq("segment_id", segmentId).order("created_at", { ascending: false });
+  return ((data ?? []) as Row[]).map((r) => ({ id: r.id as string, surveyId: r.survey_id as string, contact: str(r.contact), wantsResult: r.wants_result === true, wantsTalk: r.wants_talk === true, createdAt: str(r.created_at) }));
 }
