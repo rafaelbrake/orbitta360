@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  GOAL, TOP, defaultSurveyOptions, groupByProfile, optionLines, orderConceptsForSurvey, surveyAnswers, surveyStateFrom, topCards, UFS, boardToAnswers, buildBoard, emptyBoard, moveCard, orderConcepts, painBand, progressOf, seededOrder, shiftCard, summarizeCards, summarizeConcepts, columnOf, clip, type AnswerRow,
+  CONVERSATION_COMBOS, COVERAGE_TARGET, GOAL, TOP, defaultSurveyOptions, groupByProfile, optionLines, offerDetailOpen, orderConceptsForSurvey, planConversationConcepts, surveyAnswers, surveyStateFrom, topCards, UFS, boardToAnswers, buildBoard, emptyBoard, moveCard, orderConcepts, painBand, progressOf, seededOrder, shiftCard, summarizeCards, summarizeConcepts, columnOf, clip, type AnswerRow,
 } from "../src/lib/validation";
 import { buildReport } from "../src/lib/validation-report";
 
@@ -67,6 +67,75 @@ describe("combinações", () => {
     for (const id of ["a", "b", "c", "d"]) board = moveCard(board, id, "acontece");
     const list = orderConcepts([{ id: "k", cardId: "d", sort: 1 }], board);
     expect(list[0].suggested).toBe(4 <= TOP);
+  });
+});
+
+describe("roteiro enxuto da conversa", () => {
+  const cards = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"];
+  const concepts = cards.map((c, i) => ({ id: `k${i + 1}`, cardId: c, sort: i + 1 }));
+  const placed = (acontece: string[], nao: string[] = []) => {
+    let b = buildBoard(cards, []);
+    for (const id of acontece) b = moveCard(b, id, "acontece");
+    for (const id of nao) b = moveCard(b, id, "nao_acontece");
+    return b;
+  };
+  const ids = (l: { id: string }[]) => l.map((c) => c.id);
+
+  it("tem no máximo 5 combinações: as 3 do topo (sugeridas) e as demais das dores que acontecem", () => {
+    const board = placed(["c5", "c2", "c7", "c1", "c3"]);
+    const { main, extra } = planConversationConcepts(concepts, board, {});
+    expect(main).toHaveLength(CONVERSATION_COMBOS);
+    expect(ids(main).slice(0, 3)).toEqual(["k5", "k2", "k7"]);
+    expect(main.slice(0, 3).every((c) => c.suggested)).toBe(true);
+    expect(main.slice(3).some((c) => c.suggested)).toBe(false);
+    expect(ids(main).slice(3).sort()).toEqual(["k1", "k3"]);
+    expect(ids([...main, ...extra]).sort()).toEqual(concepts.map((c) => c.id).sort());
+  });
+
+  it("entre as demais dores que acontecem, puxa as menos testadas até agora (sem sorteio)", () => {
+    const board = placed(["c1", "c2", "c3", "c4", "c5", "c6"]);
+    const coverage = { k4: 4, k5: 0, k6: 1 };
+    const { main } = planConversationConcepts(concepts, board, coverage);
+    expect(ids(main)).toEqual(["k1", "k2", "k3", "k5", "k6"]);
+    expect(ids(planConversationConcepts(concepts, board, coverage).main)).toEqual(ids(main)); // estável
+  });
+
+  it("combinação de dor que o cliente disse que não acontece só vem como opcional", () => {
+    const board = placed(["c1"], ["c2", "c3"]);
+    const { main, extra } = planConversationConcepts(concepts, board, {});
+    expect(ids(main)).toContain("k1");
+    expect(ids(main)).not.toContain("k2");
+    expect(ids(main)).not.toContain("k3");
+    expect(ids(extra)).toEqual(expect.arrayContaining(["k2", "k3"]));
+  });
+
+  it("completa com as menos testadas quando o cliente tem poucas dores que acontecem", () => {
+    const { main } = planConversationConcepts(concepts, placed(["c1"]), { k2: 3, k3: 0, k4: 2 });
+    expect(main).toHaveLength(CONVERSATION_COMBOS);
+    expect(ids(main)[0]).toBe("k1");
+    expect(ids(main)).toContain("k3");
+  });
+
+  it("o que já tem reação nunca sai do roteiro, e a cobertura alvo é de 3", () => {
+    const board = placed(["c1", "c2", "c3"]);
+    const { main } = planConversationConcepts(concepts, board, {}, new Set(["k8"]));
+    expect(ids(main)).toContain("k8");
+    expect(main.length).toBe(CONVERSATION_COMBOS + 1);
+    expect(COVERAGE_TARGET).toBe(3);
+  });
+
+  it("com menos combinações que o roteiro, todas entram e não sobra opcional", () => {
+    const { main, extra } = planConversationConcepts(concepts.slice(0, 3), placed(["c1"]), {});
+    expect(main).toHaveLength(3);
+    expect(extra).toHaveLength(0);
+  });
+
+  it("o detalhe por oferta só abre com “faz sentido” ou “em parte”, ou quando já há anotação", () => {
+    expect(offerDetailOpen(null, false)).toBe(false);
+    expect(offerDetailOpen("nao", false)).toBe(false);
+    expect(offerDetailOpen("sim", false)).toBe(true);
+    expect(offerDetailOpen("em_parte", false)).toBe(true);
+    expect(offerDetailOpen("nao", true)).toBe(true);
   });
 });
 

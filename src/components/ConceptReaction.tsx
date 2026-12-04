@@ -1,8 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { Icon } from "@/components/Icon";
 import type { OfferReactionInput, ReactionInput } from "@/app/actions/validation";
-import { BUY_MODES, BUY_MODE_LABEL, MAKES_SENSE, MAKES_SENSE_LABEL, OFFER_ROLE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, VERDICTS, clip, seededOrder, splitLines, type BuyMode, type MakesSense, type SameDecider, type Verdict } from "@/lib/validation";
+import { BUY_MODES, BUY_MODE_LABEL, MAKES_SENSE, MAKES_SENSE_LABEL, OFFER_ROLE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, VERDICTS, clip, offerDetailOpen, seededOrder, splitLines, type BuyMode, type MakesSense, type SameDecider, type Verdict } from "@/lib/validation";
 import type { ConceptRow } from "@/lib/validation-data";
 
 export const NO_NAME = "Nenhum destes";
@@ -33,6 +34,9 @@ export function ConceptReaction({ concept, seed, value, clientView, onChange }: 
   const names = seededOrder(concept.names, seed);
   const points = splitLines(concept.howPoints);
   const offers = concept.offers.filter((o) => o.active || value.offers[o.offerId]);
+  const [force, setForce] = useState(false);
+  const hasOfferWork = Object.values(value.offers).some((o) => o.verdict !== null || o.decider.trim() || o.note.trim());
+  const detail = force || offerDetailOpen(value.makesSense, hasOfferWork);
   const set = (patch: Partial<ReactionInput>) => onChange({ ...value, ...patch });
   const letter = (i: number) => String.fromCharCode(65 + i);
 
@@ -51,7 +55,18 @@ export function ConceptReaction({ concept, seed, value, clientView, onChange }: 
         {concept.changes && <section className="mt-4"><h4 className="eyebrow mb-1">O que muda</h4><p className="text-xl leading-snug">{concept.changes}</p></section>}
       </article>
 
-      {offers.length > 0 && (
+      {offers.length > 0 && !detail && (
+        <section aria-label="Ofertas da combinação" className="lg:col-span-1">
+          <h4 className="mb-1 text-lg font-semibold text-(--forest)">O que compõe esta combinação</h4>
+          <ul className="m-0 mb-3 flex flex-wrap gap-2 pl-0">
+            {offers.map((o) => <li key={o.offerId} className="list-none rounded-full border border-(--line) bg-white px-3 py-1 text-base text-(--ink)">{o.label.trim() || o.name}</li>)}
+          </ul>
+          <p className="text-sm text-(--ink-2)">O detalhe de cada parte abre quando a resposta for “{MAKES_SENSE_LABEL.sim}” ou “{MAKES_SENSE_LABEL.em_parte}”.</p>
+          {!clientView && <button type="button" className="btn btn-sm mt-2" onClick={() => setForce(true)}>Detalhar mesmo assim</button>}
+        </section>
+      )}
+
+      {offers.length > 0 && detail && (
         <section aria-label="Ofertas da combinação" className="lg:col-span-1">
           <h4 className="mb-1 text-lg font-semibold text-(--forest)">O que compõe esta combinação</h4>
           <p className="mb-3 text-sm text-(--ink-2)">Para cada parte: faz sentido estar neste pacote, ou vocês a tirariam?{!clientView && " Anote quem decidiria a compra de cada uma."}</p>

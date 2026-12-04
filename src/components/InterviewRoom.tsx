@@ -8,7 +8,7 @@ import { CardBoard } from "@/components/CardBoard";
 import { ConceptReaction, emptyReaction, isFilled } from "@/components/ConceptReaction";
 import { Icon } from "@/components/Icon";
 import { SaveState, useSaveQueue } from "@/components/useSaveQueue";
-import { boardToAnswers, buildBoard, orderConcepts, type AnswerRow, type Board } from "@/lib/validation";
+import { boardToAnswers, buildBoard, planConversationConcepts, type AnswerRow, type Board } from "@/lib/validation";
 import {
   CARDS_INSTRUCTION, CLOSING_QUESTIONS, CONCEPT_INTRO, CONCEPT_QUESTIONS, CONTEXT_QUESTIONS, DEEP_QUESTIONS, OPENING, OPEN_QUESTIONS, RULES,
 } from "@/lib/validation-script";
@@ -36,8 +36,8 @@ function Script({ title, intro, items, ordered = true }: { title: string; intro?
  * A entrevista, do começo ao fim: conversa, cartões de dor (etapa 2), combinações (etapa 3) e registro.
  * Tudo é gravado sozinho. O "modo cliente" esconde roteiro e anotações para compartilhar a tela.
  */
-export function InterviewRoom({ segmentName, interview, cards, concepts, answers, reactions, backHref }: {
-  segmentName: string; interview: InterviewRow; cards: BoardCard[]; concepts: ConceptRow[];
+export function InterviewRoom({ segmentName, interview, cards, concepts, coverage, answers, reactions, backHref }: {
+  segmentName: string; interview: InterviewRow; cards: BoardCard[]; concepts: ConceptRow[]; coverage: Record<string, number>;
   answers: AnswerRow[]; reactions: Record<string, ReactionInput>; backHref: string;
 }) {
   const router = useRouter();
@@ -57,6 +57,7 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, answers
   }));
   const [reacts, setReacts] = useState<Record<string, ReactionInput>>(reactions);
   const [activeConcept, setActiveConcept] = useState<string | null>(null);
+  const [showExtra, setShowExtra] = useState(false);
 
   const persisted = useRef(reactions);
   const metaSave = useSaveQueue(meta, (v) => saveInterview(interview.id, v));
@@ -74,8 +75,15 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, answers
   const busy = metaSave.busy || boardSave.busy || reactSave.busy;
   const error = metaSave.error ?? boardSave.error ?? reactSave.error;
 
-  const ordered = useMemo(() => orderConcepts(concepts, boardState.board), [concepts, boardState.board]);
+  // Roteiro enxuto: poucas combinações por conversa; o que já tem reação nunca sai dele
+  const filledKey = concepts.filter((c) => isFilled(reacts[c.id])).map((c) => c.id).join(",");
+  const plan = useMemo(
+    () => planConversationConcepts(concepts, boardState.board, coverage, new Set(filledKey ? filledKey.split(",") : [])),
+    [concepts, boardState.board, coverage, filledKey],
+  );
+  const ordered = useMemo(() => [...plan.main, ...plan.extra], [plan]);
   const current = ordered.find((c) => c.id === activeConcept) ?? ordered[0] ?? null;
+  const currentIsExtra = !!current && plan.extra.some((c) => c.id === current.id);
   const placed = cards.length - boardState.board.pending.length;
   const tested = concepts.filter((c) => isFilled(reacts[c.id])).length;
   const quotes = meta.quotes.split("\n").filter((l) => l.trim()).length;
@@ -116,7 +124,7 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, answers
             className={`btn ${step === s.key ? "!border-(--brand) !bg-(--brand) !text-white" : ""}`}>
             <span className="tabular-nums opacity-80">{i + 1}.</span> {s.label}
             {s.key === "cartoes" && <span className="tabular-nums opacity-80">({placed}/{cards.length})</span>}
-            {s.key === "combinacoes" && <span className="tabular-nums opacity-80">({tested}/{concepts.length})</span>}
+            {s.key === "combinacoes" && <span className="tabular-nums opacity-80">({tested}/{plan.main.length})</span>}
           </button>
         ))}
         <span className="ml-auto flex flex-wrap items-center gap-2">
@@ -183,14 +191,37 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, answers
               ) : (
                 <>
                   {!clientView && (
-                    <div className="mb-4 flex flex-wrap items-center gap-2" role="tablist" aria-label="Combinações">
-                      {ordered.map((c) => (
-                        <button key={c.id} type="button" role="tab" aria-selected={current.id === c.id} onClick={() => setActiveConcept(c.id)}
-                          className={`btn ${current.id === c.id ? "!border-(--brand) !bg-(--brand) !text-white" : ""}`}>
-                          {c.suggested && <Icon name="star" size={14} />}{isFilled(reacts[c.id]) && <Icon name="check_circle" size={14} />}{c.title}
-                        </button>
-                      ))}
-                      <span className="text-sm text-(--ink-3)"><Icon name="star" size={12} className="inline" /> sugerida pelos cartões do topo</span>
+                    <div className="mb-4 space-y-2">
+                      <p className="text-sm text-(--ink-2)">
+                        <b>Para esta conversa: {plan.main.length} combinações</b>, das dores que mais pesam para o cliente e das que ainda têm poucas reações.
+                        {plan.extra.length > 0 && " As outras ficam como opcionais, para se sobrar tempo."}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Combinações do roteiro">
+                        {plan.main.map((c) => (
+                          <button key={c.id} type="button" role="tab" aria-selected={current.id === c.id} onClick={() => setActiveConcept(c.id)}
+                            className={`btn ${current.id === c.id ? "!border-(--brand) !bg-(--brand) !text-white" : ""}`}>
+                            {c.suggested && <Icon name="star" size={14} />}{isFilled(reacts[c.id]) && <Icon name="check_circle" size={14} />}{c.title}
+                          </button>
+                        ))}
+                        <span className="text-sm text-(--ink-3)"><Icon name="star" size={12} className="inline" /> sugerida pelos cartões do topo</span>
+                      </div>
+                      {plan.extra.length > 0 && (
+                        <div>
+                          <button type="button" className="btn btn-sm" aria-expanded={showExtra || currentIsExtra} onClick={() => setShowExtra((v) => !v)}>
+                            <Icon name="keyboard_arrow_down" size={16} className={showExtra || currentIsExtra ? "rotate-180" : ""} />Mais {plan.extra.length} combinações (opcional)
+                          </button>
+                          {(showExtra || currentIsExtra) && (
+                            <div className="mt-2 flex flex-wrap items-center gap-2" role="tablist" aria-label="Combinações opcionais">
+                              {plan.extra.map((c) => (
+                                <button key={c.id} type="button" role="tab" aria-selected={current.id === c.id} onClick={() => setActiveConcept(c.id)}
+                                  className={`btn !border-dashed ${current.id === c.id ? "!border-(--brand) !bg-(--brand) !text-white" : ""}`}>
+                                  {isFilled(reacts[c.id]) && <Icon name="check_circle" size={14} />}{c.title}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                   <ConceptReaction key={current.id} concept={current} seed={`${interview.id}:${current.id}`} clientView={clientView}
@@ -216,7 +247,7 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, answers
                   <ul className="m-0 grid gap-1 pl-5 text-sm">
                     <li>{placed} de {cards.length} cartões posicionados</li>
                     <li>{boardState.board.acontece.length} dores que acontecem{topIds.length ? ` — no topo: ${topIds.join(" · ")}` : ""}</li>
-                    <li>{tested} de {concepts.length} combinações com reação</li>
+                    <li>{tested} de {plan.main.length} combinações do roteiro com reação{plan.extra.length > 0 ? ` (mais ${plan.extra.length} opcionais)` : ""}</li>
                     <li>{quotes} frases literais</li>
                   </ul>
                   <div className="pt-2">

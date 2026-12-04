@@ -129,6 +129,36 @@ export function orderConcepts<T extends { id: string; cardId: string | null; sor
     .sort((a, b) => rank(a) - rank(b) || a.sort - b.sort);
 }
 
+/** Quantas combinações entram no roteiro de uma conversa; as demais ficam como opcionais para sobrar tempo. */
+export const CONVERSATION_COMBOS = 5;
+/** Reações mínimas por combinação para a cobertura ser considerada boa (depois disso o roteiro não a puxa mais). */
+export const COVERAGE_TARGET = 3;
+
+/**
+ * Roteiro enxuto da etapa 3. Entram, nesta ordem: as combinações das dores que mais pesam para o cliente (as sugeridas),
+ * depois as das outras dores que ele disse que acontecem, as menos testadas até agora primeiro, e por fim as das dores
+ * que ele não conhece ou não posicionou. Combinações de dores que ele disse que NÃO acontecem só entram como opcionais.
+ * O que já tem reação nesta entrevista fica sempre no roteiro, para nunca esconder trabalho feito.
+ * Não há sorteio: o que decide é o que pesa para quem responde e o que ainda falta de cobertura.
+ */
+export function planConversationConcepts<T extends { id: string; cardId: string | null; sort: number }>(
+  concepts: readonly T[], board: Board, coverage: Readonly<Record<string, number>>, pinned: ReadonlySet<string> = new Set(), size = CONVERSATION_COMBOS,
+): { main: (T & { suggested: boolean })[]; extra: (T & { suggested: boolean })[] } {
+  const rank = (c: T) => { const i = c.cardId ? board.acontece.indexOf(c.cardId) : -1; return i < 0 ? Infinity : i; };
+  const said = (c: T) => (c.cardId && board.nao_acontece.includes(c.cardId) ? "nao" : "ok");
+  const seen = (c: T) => coverage[c.id] ?? 0;
+  const tier = (c: T) => (rank(c) < TOP ? 0 : rank(c) !== Infinity ? 1 : said(c) === "nao" ? 3 : 2);
+  const full = concepts
+    .map((c) => ({ ...c, suggested: tier(c) === 0 }))
+    .sort((a, b) => tier(a) - tier(b) || (tier(a) === 0 ? rank(a) - rank(b) : seen(a) - seen(b) || rank(a) - rank(b)) || a.sort - b.sort);
+  const base = new Set(full.slice(0, size).map((c) => c.id));
+  const keep = (c: { id: string }) => base.has(c.id) || pinned.has(c.id);
+  return { main: full.filter(keep), extra: full.filter((c) => !keep(c)) };
+}
+
+/** O detalhe por oferta só abre quando o cliente achou a combinação boa (faz sentido ou em parte), ou quando já há anotação nele. */
+export const offerDetailOpen = (makesSense: MakesSense | null, hasOfferWork: boolean): boolean => hasOfferWork || makesSense === "sim" || makesSense === "em_parte";
+
 /* ------------------------------------------------------------------ */
 /* Resultados                                                          */
 /* ------------------------------------------------------------------ */
