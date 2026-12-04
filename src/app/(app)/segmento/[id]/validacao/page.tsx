@@ -9,7 +9,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { BackLink, Notice, PageHeader, ProgressBar, Tabs } from "@/components/ui";
 import { requireSegmentAccess } from "@/lib/segment-data";
 import {
-  BUY_MODE_LABEL, BUY_MODES, GOAL, MAKES_SENSE, MAKES_SENSE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, TOP, groupByProfile, progressOf, quoteLines, summarizeCards, summarizeConcepts, topCards,
+  BUY_MODE_LABEL, BUY_MODES, COVERAGE_TARGET, GOAL, MAKES_SENSE, MAKES_SENSE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, TOP, groupByProfile, progressOf, quoteLines, summarizeCards, summarizeConcepts, topCards,
   type ProfileGroup,
 } from "@/lib/validation";
 import { loadAnswers, loadCards, loadConcepts, loadInterviews, loadOfferReactions, loadReactions, loadReviewRows, loadSurveyContacts, loadSurveys } from "@/lib/validation-data";
@@ -213,6 +213,23 @@ function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptSt
           </table>
         </div>
       </section>
+
+      {concepts.some((c) => c.active) && (
+        <section>
+          <h2 className="mb-2">Cobertura das combinações</h2>
+          <p className="mb-2 text-sm text-(--ink-3)">Cada combinação precisa de pelo menos {COVERAGE_TARGET} reações. Na próxima entrevista, o roteiro puxa primeiro as que têm menos.</p>
+          <div className="card !p-3">
+            <ul className="m-0 grid gap-x-6 gap-y-1.5 pl-0 text-sm md:grid-cols-2">
+              {conceptStats.filter((s) => concepts.find((c) => c.id === s.conceptId)?.active).sort((a, b) => a.reactions - b.reactions).map((s) => (
+                <li key={s.conceptId} className="flex list-none items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate" title={title.get(s.conceptId)}>{title.get(s.conceptId)}</span>
+                  <span className={`badge tabular-nums ${s.reactions >= COVERAGE_TARGET ? "bg-(--brand-100) text-(--brand-800)" : "bg-amber-100 text-amber-900"}`}>{s.reactions}/{COVERAGE_TARGET}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
 
       {conceptStats.some((s) => s.reactions > 0) && (
         <section>
