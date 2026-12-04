@@ -2,14 +2,15 @@
 
 import { useState } from "react";
 import { Icon } from "@/components/Icon";
+import { MultiChoice } from "@/components/MultiChoice";
 import type { OfferReactionInput, ReactionInput } from "@/app/actions/validation";
-import { BUY_MODES, BUY_MODE_LABEL, MAKES_SENSE, MAKES_SENSE_LABEL, OFFER_ROLE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, VERDICTS, clip, offerDetailOpen, seededOrder, splitLines, type BuyMode, type MakesSense, type SameDecider, type Verdict } from "@/lib/validation";
+import { BUDGET_SOURCES, BUDGET_SOURCE_LABEL, BUY_MODES, BUY_MODE_LABEL, MAKES_SENSE, PRICING_MODELS, PRICING_MODEL_LABEL, MAKES_SENSE_LABEL, OFFER_ROLE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, VERDICTS, clip, offerDetailOpen, seededOrder, splitLines, type BudgetSource, type BuyMode, type MakesSense, type PricingModel, type SameDecider, type Verdict } from "@/lib/validation";
 import type { ConceptRow } from "@/lib/validation-data";
 
 export const NO_NAME = "Nenhum destes";
-export const emptyReaction = (): ReactionInput => ({ makesSense: null, buyMode: null, sameDecider: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "", offers: {} });
+export const emptyReaction = (): ReactionInput => ({ makesSense: null, buyMode: null, sameDecider: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "", pricingModels: [], budgetSources: [], dependsOn: "", accelerator: "", offers: {} });
 const emptyOffer = (): OfferReactionInput => ({ verdict: null, decider: "", note: "" });
-export const isFilled = (r: ReactionInput | undefined): boolean => !!r && (r.makesSense !== null || r.buyMode !== null || r.sameDecider !== null || [r.buyer, r.barrier, r.missing, r.preferredName, r.ownName].some((t) => t.trim())
+export const isFilled = (r: ReactionInput | undefined): boolean => !!r && (r.makesSense !== null || r.buyMode !== null || r.sameDecider !== null || r.pricingModels.length > 0 || r.budgetSources.length > 0 || [r.buyer, r.barrier, r.missing, r.preferredName, r.ownName, r.dependsOn, r.accelerator].some((t) => t.trim())
   || Object.values(r.offers).some((o) => o.verdict !== null || o.decider.trim() || o.note.trim()));
 const VERDICT_SHORT: Record<Verdict, string> = { faz_sentido: "Faz sentido", tirar: "Tiraria", nao_sei: "Não sei" };
 
@@ -37,6 +38,8 @@ export function ConceptReaction({ concept, seed, value, clientView, onChange }: 
   const [force, setForce] = useState(false);
   const hasOfferWork = Object.values(value.offers).some((o) => o.verdict !== null || o.decider.trim() || o.note.trim());
   const detail = force || offerDetailOpen(value.makesSense, hasOfferWork);
+  // modelo comercial: abre junto com o detalhe por oferta (faz sentido ou em parte) e nunca some se já houver anotação
+  const commercial = detail || value.pricingModels.length > 0 || value.budgetSources.length > 0 || !!value.dependsOn.trim() || !!value.accelerator.trim();
   const set = (patch: Partial<ReactionInput>) => onChange({ ...value, ...patch });
   const letter = (i: number) => String.fromCharCode(65 + i);
 
@@ -138,6 +141,19 @@ export function ConceptReaction({ concept, seed, value, clientView, onChange }: 
             <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Quem compraria</span><input className="input w-full" value={value.buyer} maxLength={400} onChange={(e) => set({ buyer: e.target.value })} placeholder="Cargo ou área, nas palavras do cliente" /></label>
             <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">O que falta ou sobra</span><textarea className="input min-h-16 w-full" value={value.missing} maxLength={600} onChange={(e) => set({ missing: e.target.value })} /></label>
             <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">O que impediria de avançar</span><textarea className="input min-h-16 w-full" value={value.barrier} maxLength={600} onChange={(e) => set({ barrier: e.target.value })} /></label>
+            {commercial && (
+              <div className="space-y-3 border-t border-(--line) pt-3">
+                <h5 className="eyebrow">Modelo comercial e orçamento</h5>
+                <div><span className="mb-1 block text-sm font-semibold text-(--forest)">Melhor forma de contratar</span>
+                  <MultiChoice<PricingModel> label="Melhor forma de contratar" options={PRICING_MODELS.map((k) => ({ key: k, label: PRICING_MODEL_LABEL[k] }))} value={value.pricingModels} onChange={(k) => set({ pricingModels: k })} /></div>
+                <div><span className="mb-1 block text-sm font-semibold text-(--forest)">De onde sairia o orçamento</span>
+                  <MultiChoice<BudgetSource> label="De onde sairia o orçamento" options={BUDGET_SOURCES.map((k) => ({ key: k, label: BUDGET_SOURCE_LABEL[k] }))} value={value.budgetSources} onChange={(k) => set({ budgetSources: k })} /></div>
+                <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Depende de quê</span>
+                  <textarea className="input min-h-16 w-full" value={value.dependsOn} maxLength={600} onChange={(e) => set({ dependsOn: e.target.value })} placeholder="Ex.: conforme a forma de cobrar, entra no orçamento de TI ou no da produção" /></label>
+                <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">O que aceleraria o fechamento</span>
+                  <textarea className="input min-h-16 w-full" value={value.accelerator} maxLength={600} onChange={(e) => set({ accelerator: e.target.value })} /></label>
+              </div>
+            )}
           </section>
         )}
       </div>

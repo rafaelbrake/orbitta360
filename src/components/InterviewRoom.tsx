@@ -3,16 +3,18 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
-import { saveBoard, saveInterview, saveReaction, setInterviewDone, type InterviewInput, type ReactionInput } from "@/app/actions/validation";
+import { addInterviewCard, removeInterviewCard, saveBoard, saveInterview, saveReaction, setInterviewDone, type InterviewInput, type ReactionInput } from "@/app/actions/validation";
+import { BlankCard } from "@/components/BlankCard";
 import { CardBoard } from "@/components/CardBoard";
 import { ConceptReaction, emptyReaction, isFilled } from "@/components/ConceptReaction";
 import { Icon } from "@/components/Icon";
+import { ReferralsPanel } from "@/components/ReferralsPanel";
 import { SaveState, useSaveQueue } from "@/components/useSaveQueue";
 import { boardToAnswers, buildBoard, planConversationConcepts, type AnswerRow, type Board } from "@/lib/validation";
 import {
   CARDS_INSTRUCTION, CLOSING_QUESTIONS, CONCEPT_INTRO, CONCEPT_QUESTIONS, CONTEXT_QUESTIONS, DEEP_QUESTIONS, OPENING, OPEN_QUESTIONS, RULES,
 } from "@/lib/validation-script";
-import type { ConceptRow, InterviewRow } from "@/lib/validation-data";
+import type { ConceptRow, InterviewRow, ReferralRow } from "@/lib/validation-data";
 import type { BoardCard } from "@/components/CardBoard";
 
 type Step = "conversa" | "cartoes" | "combinacoes" | "registro";
@@ -36,8 +38,8 @@ function Script({ title, intro, items, ordered = true }: { title: string; intro?
  * A entrevista, do começo ao fim: conversa, cartões de dor (etapa 2), combinações (etapa 3) e registro.
  * Tudo é gravado sozinho. O "modo cliente" esconde roteiro e anotações para compartilhar a tela.
  */
-export function InterviewRoom({ segmentName, interview, cards, concepts, coverage, answers, reactions, backHref }: {
-  segmentName: string; interview: InterviewRow; cards: BoardCard[]; concepts: ConceptRow[]; coverage: Record<string, number>;
+export function InterviewRoom({ segmentName, interview, cards, blankCards, concepts, coverage, answers, reactions, referrals, backHref }: {
+  segmentName: string; interview: InterviewRow; cards: BoardCard[]; blankCards: BoardCard[]; concepts: ConceptRow[]; coverage: Record<string, number>; referrals: ReferralRow[];
   answers: AnswerRow[]; reactions: Record<string, ReactionInput>; backHref: string;
 }) {
   const router = useRouter();
@@ -52,8 +54,11 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, coverag
     role: interview.role, orgType: interview.orgType, orgSize: interview.orgSize, heldOn: interview.heldOn,
     openNotes: interview.openNotes, quotes: interview.quotes, followUp: interview.followUp,
   });
+  // Cartões em branco: dores que o cliente acrescentou nesta conversa; entram no painel como os demais
+  const [added, setAdded] = useState<BoardCard[]>(blankCards);
+  const allCards = useMemo(() => [...cards, ...added], [cards, added]);
   const [boardState, setBoardState] = useState<{ board: Board; comments: Record<string, string> }>(() => ({
-    board: buildBoard(cards.map((c) => c.id), answers), comments: Object.fromEntries(answers.map((a) => [a.cardId, a.comment])),
+    board: buildBoard([...cards, ...blankCards].map((c) => c.id), answers), comments: Object.fromEntries(answers.map((a) => [a.cardId, a.comment])),
   }));
   const [reacts, setReacts] = useState<Record<string, ReactionInput>>(reactions);
   const [activeConcept, setActiveConcept] = useState<string | null>(null);
@@ -75,19 +80,46 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, coverag
   const busy = metaSave.busy || boardSave.busy || reactSave.busy;
   const error = metaSave.error ?? boardSave.error ?? reactSave.error;
 
+  async function addBlank(text: string): Promise<string | null> {
+    const r = await addInterviewCard(interview.id, text);
+    if (!r.ok || !r.id) return r.ok ? "Não foi possível adicionar." : r.error;
+    const card: BoardCard = { id: r.id, text: text.trim().slice(0, 400), roles: "", sources: "" };
+    setAdded((l) => [...l, card]);
+    setBoardState((st) => ({ ...st, board: { ...st.board, pending: [...st.board.pending, card.id] } }));
+    return null;
+  }
+
+  async function removeBlank(id: string): Promise<string | null> {
+    const r = await removeInterviewCard(interview.id, id);
+    if (!r.ok) return r.error;
+    setAdded((l) => l.filter((c) => c.id !== id));
+    setBoardState((st) => {
+      const gone = (ids: string[]) => ids.filter((x) => x !== id);
+      return { ...st, board: { pending: gone(st.board.pending), acontece: gone(st.board.acontece), nao_acontece: gone(st.board.nao_acontece), nao_sei: gone(st.board.nao_sei) } };
+    });
+    return null;
+  }
+
+  // O que o cliente acrescentou não puxa combinações: o roteiro olha só os cartões do segmento
+  const addedKey = added.map((c) => c.id).join(",");
+  const planBoard = useMemo(() => {
+    const own = new Set(addedKey ? addedKey.split(",") : []);
+    return { ...boardState.board, acontece: boardState.board.acontece.filter((id) => !own.has(id)) };
+  }, [boardState.board, addedKey]);
+
   // Roteiro enxuto: poucas combinações por conversa; o que já tem reação nunca sai dele
   const filledKey = concepts.filter((c) => isFilled(reacts[c.id])).map((c) => c.id).join(",");
   const plan = useMemo(
-    () => planConversationConcepts(concepts, boardState.board, coverage, new Set(filledKey ? filledKey.split(",") : [])),
-    [concepts, boardState.board, coverage, filledKey],
+    () => planConversationConcepts(concepts, planBoard, coverage, new Set(filledKey ? filledKey.split(",") : [])),
+    [concepts, planBoard, coverage, filledKey],
   );
   const ordered = useMemo(() => [...plan.main, ...plan.extra], [plan]);
   const current = ordered.find((c) => c.id === activeConcept) ?? ordered[0] ?? null;
   const currentIsExtra = !!current && plan.extra.some((c) => c.id === current.id);
-  const placed = cards.length - boardState.board.pending.length;
+  const placed = allCards.length - boardState.board.pending.length;
   const tested = concepts.filter((c) => isFilled(reacts[c.id])).length;
   const quotes = meta.quotes.split("\n").filter((l) => l.trim()).length;
-  const topIds = boardState.board.acontece.slice(0, 2).map((id) => cards.find((c) => c.id === id)?.text).filter(Boolean) as string[];
+  const topIds = boardState.board.acontece.slice(0, 2).map((id) => allCards.find((c) => c.id === id)?.text).filter(Boolean) as string[];
 
   async function finish(toDone: boolean) {
     setFinishing(true); setFinishError(null);
@@ -123,7 +155,7 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, coverag
           <button key={s.key} type="button" aria-current={step === s.key ? "step" : undefined} onClick={() => setStep(s.key)}
             className={`btn ${step === s.key ? "!border-(--brand) !bg-(--brand) !text-white" : ""}`}>
             <span className="tabular-nums opacity-80">{i + 1}.</span> {s.label}
-            {s.key === "cartoes" && <span className="tabular-nums opacity-80">({placed}/{cards.length})</span>}
+            {s.key === "cartoes" && <span className="tabular-nums opacity-80">({placed}/{allCards.length})</span>}
             {s.key === "combinacoes" && <span className="tabular-nums opacity-80">({tested}/{plan.main.length})</span>}
           </button>
         ))}
@@ -177,9 +209,10 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, coverag
               {cards.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-(--line-strong) p-6 text-(--ink-3)">Este segmento ainda não tem cartões de dor. Cadastre em “Cartões e combinações”.</p>
               ) : (
-                <CardBoard cards={cards} board={boardState.board} comments={boardState.comments} clientView={clientView}
+                <CardBoard cards={allCards} board={boardState.board} comments={boardState.comments} clientView={clientView}
                   onBoard={(board) => setBoardState((s) => ({ ...s, board }))} onComment={(id, text) => setBoardState((s) => ({ ...s, comments: { ...s.comments, [id]: text } }))} />
               )}
+              <BlankCard added={added} clientView={clientView} onAdd={addBlank} onRemove={removeBlank} />
               {!clientView && <div className="mt-4 flex justify-end"><button type="button" className="btn btn-primary" onClick={() => setStep("combinacoes")}>Ir para as combinações<Icon name="arrow_forward" size={16} /></button></div>}
             </div>
           )}
@@ -239,13 +272,13 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, coverag
                   <h2>Registro, logo depois da conversa</h2>
                   <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Frases literais <span className="font-normal text-(--ink-3)">· uma por linha, pelo menos três ({quotes})</span></span>
                     <textarea className="input min-h-40 w-full" value={meta.quotes} maxLength={4000} onChange={(e) => setMeta({ ...meta, quotes: e.target.value })} /></label>
-                  <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Quem mais ouvir e o retorno combinado</span>
+                  <label className="block"><span className="mb-1 block text-sm font-semibold text-(--forest)">Retorno combinado e outras anotações</span>
                     <textarea className="input min-h-24 w-full" value={meta.followUp} maxLength={2000} onChange={(e) => setMeta({ ...meta, followUp: e.target.value })} /></label>
                 </section>
                 <section className="card space-y-2">
                   <h2>Resumo</h2>
                   <ul className="m-0 grid gap-1 pl-5 text-sm">
-                    <li>{placed} de {cards.length} cartões posicionados</li>
+                    <li>{placed} de {allCards.length} cartões posicionados{added.length > 0 ? ` (${added.length} acrescentado${added.length === 1 ? "" : "s"} pelo cliente)` : ""}</li>
                     <li>{boardState.board.acontece.length} dores que acontecem{topIds.length ? ` — no topo: ${topIds.join(" · ")}` : ""}</li>
                     <li>{tested} de {plan.main.length} combinações do roteiro com reação{plan.extra.length > 0 ? ` (mais ${plan.extra.length} opcionais)` : ""}</li>
                     <li>{quotes} frases literais</li>
@@ -261,6 +294,7 @@ export function InterviewRoom({ segmentName, interview, cards, concepts, coverag
                   </div>
                 </section>
               </div>
+              <ReferralsPanel interviewId={interview.id} initial={referrals} />
               <Script title="Para fechar a conversa" items={CLOSING_QUESTIONS} />
             </div>
           )}

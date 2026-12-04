@@ -29,7 +29,7 @@ export const OPEN_QUESTIONS = [
 ];
 
 export const CARDS_INSTRUCTION =
-  "Entregue os cartões e peça: “Separe em três grupos: acontece aqui, não acontece e não sei. Depois ordene os que acontecem, do que mais pesa para o que menos pesa.” Anote o que o cliente comenta ao separar. Não explique o cartão além do que está escrito.";
+  "Entregue os cartões e peça: “Separe em três grupos: acontece aqui, não acontece e não sei. Depois ordene os que acontecem, do que mais pesa para o que menos pesa.” Anote o que o cliente comenta ao separar. Não explique o cartão além do que está escrito. Ao terminar, mostre o cartão “Em branco” e pergunte se faltou alguma dor; o que o cliente citar vira um cartão novo para ele posicionar.";
 
 export const DEEP_QUESTIONS = [
   "Me conta a última vez que isso aconteceu.",
@@ -51,13 +51,17 @@ export const CONCEPT_QUESTIONS = [
   "Vocês comprariam tudo junto ou em partes? Por onde começariam?",
   "O que impediria de avançar (verba, decisão, TI, tempo)?",
   "Qual destes nomes descreve melhor? Como você chamaria isso na sua empresa?",
+  "Qual seria a melhor forma de contratar isso: assinatura, por uso, projeto fechado, por resultado?",
+  "De onde sairia o orçamento? Depende da forma como cobramos (TI, área, investimento)?",
+  "O que faria vocês fecharem mais rápido?",
 ];
 
 export const CLOSING_QUESTIONS = [
   "Como você explicaria esse problema ao seu diretor?",
   "Que palavras vocês usam aqui para falar disso?",
   "Que dado ou número convenceria a diretoria?",
-  "Tem alguma coisa importante que não perguntamos?",
-  "Quem mais deveríamos ouvir?",
+  "Tem alguma coisa importante que não perguntamos? Faltou alguma dor entre os cartões?",
+  "Quem mais deveríamos ouvir, da sua empresa, de outra área ou do seu time? Pode nos passar o contato?",
+  "Você conhece algum grupo de profissionais (associação, comunidade, evento, grupo de mensagens) para quem faria sentido enviar uma pesquisa por link?",
   "Podemos voltar a falar com você quando tivermos algo para mostrar?",
 ];

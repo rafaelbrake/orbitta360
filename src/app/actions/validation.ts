@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { flash } from "@/lib/flash";
 import { requireProfile } from "@/lib/session";
 import {
-  clip, isBuyMode, isMakesSense, isOfferRole, isPosition, isReviewStatus, isSameDecider, isVerdict, type AnswerRow, type BuyMode, type MakesSense, type OfferRole, type ReviewStatus, type SameDecider, type Verdict,
+  BUDGET_SOURCES, PRICING_MODELS, clip, isBuyMode, isMakesSense, isOfferRole, isPosition, isReferralKind, isReferralStatus, isReviewStatus, isSameDecider, isVerdict, pickKnown,
+  type AnswerRow, type BudgetSource, type BuyMode, type MakesSense, type OfferRole, type PricingModel, type ReferralKind, type ReviewStatus, type SameDecider, type Verdict,
 } from "@/lib/validation";
 import type { SaveResult } from "@/app/actions/bu";
 import { parseCardForm, parseConceptForm } from "@/lib/validation-form";
@@ -238,7 +239,12 @@ export async function saveBoard(interviewId: string, answers: AnswerRow[]): Prom
 }
 
 export interface OfferReactionInput { verdict: Verdict | null; decider: string; note: string }
-export interface ReactionInput { makesSense: MakesSense | null; buyMode: BuyMode | null; sameDecider: SameDecider | null; buyer: string; barrier: string; missing: string; preferredName: string; ownName: string; offers: Record<string, OfferReactionInput> }
+export interface ReactionInput {
+  makesSense: MakesSense | null; buyMode: BuyMode | null; sameDecider: SameDecider | null; buyer: string; barrier: string; missing: string; preferredName: string; ownName: string;
+  /** modelo comercial: como preferiria contratar, de onde sairia o orçamento, do que isso depende e o que aceleraria o fechamento */
+  pricingModels: PricingModel[]; budgetSources: BudgetSource[]; dependsOn: string; accelerator: string;
+  offers: Record<string, OfferReactionInput>;
+}
 
 /** Reação do cliente a uma combinação e a cada oferta dela (autosave). Oferta sem nenhuma resposta não ocupa linha. */
 export async function saveReaction(interviewId: string, conceptId: string, v: ReactionInput): Promise<SaveResult> {
@@ -255,7 +261,9 @@ export async function saveReaction(interviewId: string, conceptId: string, v: Re
   const { data, error } = await supabase.from("validation_reactions").upsert({
     interview_id: interviewId, concept_id: conceptId, makes_sense: v.makesSense, buy_mode: v.buyMode, same_decider: v.sameDecider,
     buyer: clip(v.buyer, 400), barrier: clip(v.barrier, 600), missing: clip(v.missing, 600),
-    preferred_name: clip(v.preferredName, 200), own_name: clip(v.ownName, 200), updated_at: now(),
+    preferred_name: clip(v.preferredName, 200), own_name: clip(v.ownName, 200),
+    pricing_models: pickKnown(PRICING_MODELS, v.pricingModels), budget_sources: pickKnown(BUDGET_SOURCES, v.budgetSources),
+    depends_on: clip(v.dependsOn, 600), accelerator: clip(v.accelerator, 600), updated_at: now(),
   }, { onConflict: "interview_id,concept_id" }).select("concept_id");
   if (error) return fail(denied(error));
   if (!data?.length) return fail(DENIED);
@@ -300,4 +308,117 @@ export async function deleteInterview(fd: FormData) {
   if (!data?.length) flash(back, "erro", DENIED);
   revalidatePath(base(segmentId));
   flash(back, "ok", "Resposta apagada.");
+}
+
+/* ---------- Cartão em branco: dores que o cliente acrescenta ---------- */
+
+/** O cliente citou uma dor que não estava nos cartões: vira um cartão preso a esta entrevista, para ele posicionar e ordenar. */
+export async function addInterviewCard(interviewId: string, text: string): Promise<SaveResult & { id?: string }> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(interviewId)) return fail("Dados inválidos.");
+  const t = clip(text, 400);
+  if (!t) return fail("Escreva a dor com as palavras do cliente.");
+  const { data: iv } = await supabase.from("validation_interviews").select("segment_id").eq("id", interviewId).maybeSingle();
+  if (!iv) return fail(DENIED);
+  const ins = await supabase.from("validation_cards").insert({ segment_id: iv.segment_id, interview_id: interviewId, text: t, active: false, sort: 0 }).select("id");
+  if (ins.error) return fail(denied(ins.error));
+  if (!ins.data?.length) return fail(DENIED);
+  return { ok: true, savedAt: now(), id: ins.data[0].id as string };
+}
+
+/** Tira um cartão em branco da entrevista (a posição dele sai junto). */
+export async function removeInterviewCard(interviewId: string, cardId: string): Promise<SaveResult> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(interviewId) || !isUuid(cardId)) return fail("Dados inválidos.");
+  const { data, error } = await supabase.from("validation_cards").delete().eq("id", cardId).eq("interview_id", interviewId).select("id");
+  if (error) return fail(denied(error));
+  if (!data?.length) return fail(DENIED);
+  return { ok: true, savedAt: now() };
+}
+
+const results = (segmentId: string) => `${base(segmentId)}?tab=resultados`;
+
+/** O líder promove a dor sugerida: ela vira cartão do segmento, entra nas próximas entrevistas e na pesquisa por link. */
+export async function promoteSuggestedCardForm(fd: FormData) {
+  const segmentId = String(fd.get("segment_id") ?? ""), id = String(fd.get("id") ?? "");
+  const { supabase } = await requireProfile();
+  if (!isUuid(segmentId) || !isUuid(id)) flash(results(segmentId), "erro", "Dados inválidos.");
+  const { data: last } = await supabase.from("validation_cards").select("sort").eq("segment_id", segmentId).is("interview_id", null).order("sort", { ascending: false }).limit(1);
+  const sort = ((last?.[0]?.sort as number | undefined) ?? 0) + 1;
+  const { data, error } = await supabase.from("validation_cards").update({ interview_id: null, active: true, dismissed: false, sort }).eq("id", id).eq("segment_id", segmentId).not("interview_id", "is", null).select("id");
+  if (error) flash(results(segmentId), "erro", denied(error));
+  if (!data?.length) flash(results(segmentId), "erro", DENIED);
+  revalidatePath(base(segmentId));
+  flash(results(segmentId), "ok", "Dor promovida: já é um cartão do segmento.");
+}
+
+/** Descarta (ou reabre) uma dor sugerida. Ela continua nas respostas da entrevista de onde veio. */
+export async function dismissSuggestedCardForm(fd: FormData) {
+  const segmentId = String(fd.get("segment_id") ?? ""), id = String(fd.get("id") ?? ""), dismissed = fd.get("dismissed") === "1";
+  const { supabase } = await requireProfile();
+  if (!isUuid(segmentId) || !isUuid(id)) flash(results(segmentId), "erro", "Dados inválidos.");
+  const { data, error } = await supabase.from("validation_cards").update({ dismissed }).eq("id", id).eq("segment_id", segmentId).not("interview_id", "is", null).select("id");
+  if (error) flash(results(segmentId), "erro", denied(error));
+  if (!data?.length) flash(results(segmentId), "erro", DENIED);
+  revalidatePath(base(segmentId));
+  flash(results(segmentId), "ok", dismissed ? "Dor descartada." : "Dor reaberta.");
+}
+
+/* ---------- Indicações: pessoas a ouvir e grupos para a pesquisa por link ---------- */
+
+export interface ReferralInput { kind: ReferralKind; name: string; role: string; org: string; contact: string; note: string; mayCite: boolean }
+
+/** Anota quem o entrevistado indicou (pessoa) ou o grupo para o qual enviaria a pesquisa. */
+export async function addReferral(interviewId: string, v: ReferralInput): Promise<SaveResult & { id?: string }> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(interviewId) || !isReferralKind(v.kind)) return fail("Dados inválidos.");
+  const name = clip(v.name, 200);
+  if (!name) return fail(v.kind === "grupo" ? "Diga o nome do grupo." : "Diga o nome da pessoa.");
+  const { data: iv } = await supabase.from("validation_interviews").select("segment_id").eq("id", interviewId).maybeSingle();
+  if (!iv) return fail(DENIED);
+  const ins = await supabase.from("validation_referrals").insert({
+    segment_id: iv.segment_id, interview_id: interviewId, kind: v.kind, name, role: clip(v.role, 200), org: clip(v.org, 200),
+    contact: clip(v.contact, 300), note: clip(v.note, 600), may_cite: v.mayCite === true,
+  }).select("id");
+  if (ins.error) return fail(denied(ins.error));
+  if (!ins.data?.length) return fail(DENIED);
+  revalidatePath(base(iv.segment_id as string));
+  return { ok: true, savedAt: now(), id: ins.data[0].id as string };
+}
+
+/** Apaga uma indicação feita por engano (a partir da entrevista). */
+export async function removeReferral(interviewId: string, id: string): Promise<SaveResult> {
+  const { supabase } = await requireProfile();
+  if (!isUuid(interviewId) || !isUuid(id)) return fail("Dados inválidos.");
+  const { data, error } = await supabase.from("validation_referrals").delete().eq("id", id).eq("interview_id", interviewId).select("segment_id");
+  if (error) return fail(denied(error));
+  if (!data?.length) return fail(DENIED);
+  revalidatePath(base(data[0].segment_id as string));
+  return { ok: true, savedAt: now() };
+}
+
+const referralsTab = (segmentId: string) => `${base(segmentId)}?tab=indicacoes`;
+
+/** O líder acompanha cada indicação: indicada, contatada, ouvida (ou pesquisa enviada) ou descartada. */
+export async function setReferralStatusForm(fd: FormData) {
+  const segmentId = String(fd.get("segment_id") ?? ""), id = String(fd.get("id") ?? ""), status = String(fd.get("status") ?? "");
+  const { supabase } = await requireProfile();
+  if (!isUuid(segmentId) || !isUuid(id) || !isReferralStatus(status)) flash(referralsTab(segmentId), "erro", "Dados inválidos.");
+  const { data, error } = await supabase.from("validation_referrals").update({ status }).eq("id", id).eq("segment_id", segmentId).select("id");
+  if (error) flash(referralsTab(segmentId), "erro", denied(error));
+  if (!data?.length) flash(referralsTab(segmentId), "erro", DENIED);
+  revalidatePath(base(segmentId));
+  flash(referralsTab(segmentId), "ok", "Indicação atualizada.");
+}
+
+/** Apaga uma indicação (por exemplo, depois de usada ou a pedido da pessoa). */
+export async function deleteReferralForm(fd: FormData) {
+  const segmentId = String(fd.get("segment_id") ?? ""), id = String(fd.get("id") ?? "");
+  const { supabase } = await requireProfile();
+  if (!isUuid(segmentId) || !isUuid(id)) flash(referralsTab(segmentId), "erro", "Dados inválidos.");
+  const { data, error } = await supabase.from("validation_referrals").delete().eq("id", id).eq("segment_id", segmentId).select("id");
+  if (error) flash(referralsTab(segmentId), "erro", denied(error));
+  if (!data?.length) flash(referralsTab(segmentId), "erro", DENIED);
+  revalidatePath(base(segmentId));
+  flash(referralsTab(segmentId), "ok", "Indicação apagada.");
 }

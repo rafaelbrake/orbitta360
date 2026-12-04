@@ -6,11 +6,13 @@ import {
 } from "@/app/actions/survey";
 import { Icon } from "@/components/Icon";
 import { Logo } from "@/components/Logo";
+import { MultiChoice } from "@/components/MultiChoice";
 import { SaveState, useSaveQueue } from "@/components/useSaveQueue";
 import type { PublicSurvey } from "@/lib/survey-public";
 import {
-  BUY_MODES, BUY_MODE_LABEL, MAKES_SENSE, MAKES_SENSE_LABEL, POSITIONS, POSITION_LABEL, TOP, UFS, orderConceptsForSurvey, seededOrder, splitLines, surveyAnswers, surveyStateFrom,
-  type BuyMode, type MakesSense, type Position,
+  BUDGET_SOURCES, BUDGET_SOURCE_LABEL, BUY_MODES, CONVERSATION_COMBOS, BUY_MODE_LABEL, MAKES_SENSE, MAKES_SENSE_LABEL, POSITIONS, POSITION_LABEL, PRICING_MODELS, PRICING_MODEL_LABEL, TOP, UFS, offerDetailOpen, planConversationConcepts, seededOrder, splitLines,
+  surveyAnswers, surveyBoardFrom, surveyStateFrom,
+  type BudgetSource, type BuyMode, type MakesSense, type Position, type PricingModel,
 } from "@/lib/validation";
 
 const NO_NAME = "Nenhum destes";
@@ -21,8 +23,8 @@ const store = {
 };
 /** Volta ao começo da tela ao trocar de pergunta (no celular a página fica longa). */
 const scrollTop = () => window.scrollTo({ top: 0, behavior: "smooth" });
-const emptyReaction = (): SurveyReactionInput => ({ makesSense: null, buyMode: null, preferredName: "", ownName: "", missing: "" });
-const reactionFilled = (r: SurveyReactionInput | undefined) => !!r && (r.makesSense !== null || r.buyMode !== null || !!r.preferredName || !!r.ownName.trim() || !!r.missing.trim());
+const emptyReaction = (): SurveyReactionInput => ({ makesSense: null, buyMode: null, preferredName: "", ownName: "", missing: "", pricingModels: [], budgetSources: [], accelerator: "" });
+const reactionFilled = (r: SurveyReactionInput | undefined) => !!r && (r.makesSense !== null || r.buyMode !== null || !!r.preferredName || !!r.ownName.trim() || !!r.missing.trim() || r.pricingModels.length > 0 || r.budgetSources.length > 0 || !!r.accelerator.trim());
 const POSITION_ICON: Record<Position, "check_circle" | "close" | "schedule"> = { acontece: "check_circle", nao_acontece: "close", nao_sei: "schedule" };
 
 function Choice<T extends string>({ label, options, value, onPick }: { label: string; options: readonly { key: T; label: string }[]; value: T | null; onPick: (k: T | null) => void }) {
@@ -52,7 +54,7 @@ function Shell({ label, segmentName, children }: { label?: string; segmentName?:
   );
 }
 
-/** Pesquisa pública: perfil, dores (uma por vez), as que mais pesam, combinações (todas, as mais ligadas às suas dores primeiro) e envio. */
+/** Pesquisa pública: perfil, dores (uma por vez), as que mais pesam, poucas combinações (as ligadas às suas dores e as menos vistas; as outras são opcionais) e envio. */
 export function SurveyFlow({ survey }: { survey: PublicSurvey }) {
   const key = `orbitta360.pesquisa.${survey.token}`;
   const [phase, setPhase] = useState<"boot" | "intro" | "perfil" | "run" | "done">("boot");
@@ -92,7 +94,7 @@ export function SurveyFlow({ survey }: { survey: PublicSurvey }) {
   }
 
   if (phase === "intro") {
-    const minutes = Math.max(5, Math.round(survey.cards.length * 0.4 + survey.concepts.length * 0.8));
+    const minutes = Math.max(5, Math.round(survey.cards.length * 0.4 + Math.min(survey.concepts.length, CONVERSATION_COMBOS) * 1.2));
     return (
       <Shell segmentName={survey.segmentName}>
         <div className="card">
@@ -177,7 +179,14 @@ function Run({ survey, id, initial, onDone }: { survey: PublicSurvey; id: string
     return Object.values(start.positions).filter((p) => p === "acontece").length >= 2 && !start.picks.length ? "prioridade" : "jogadas";
   });
   const [cardIdx, setCardIdx] = useState(Math.max(0, firstOpen));
-  const [order, setOrder] = useState<string[]>(() => orderConceptsForSurvey(concepts, start.positions, start.picks, id).map((c) => c.id));
+  // Roteiro curto: as ideias ligadas ao que pesa para quem responde e as menos vistas até agora; as outras ficam como opcionais
+  const cardIds = useMemo(() => cards.map((c) => c.id), [cards]);
+  const makePlan = (positions: Record<string, Position>, picks: string[], filled: ReadonlySet<string>) => {
+    const p = planConversationConcepts(concepts, surveyBoardFrom(cardIds, positions, picks), survey.coverage, filled, CONVERSATION_COMBOS, Math.min(TOP, picks.length));
+    return { main: p.main.map((c) => c.id), extra: p.extra.map((c) => c.id), suggested: new Set(p.main.filter((c) => c.suggested).map((c) => c.id)) };
+  };
+  const [plan, setPlan] = useState(() => makePlan(start.positions, start.picks, new Set(Object.keys(initial.reactions).filter((cid) => reactionFilled(initial.reactions[cid])))));
+  const [order, setOrder] = useState<string[]>(() => plan.main);
   const [conceptIdx, setConceptIdx] = useState(() => { const i = order.findIndex((cid) => !reactionFilled(initial.reactions[cid])); return Math.max(0, i); });
   const [commentOpen, setCommentOpen] = useState(false);
   const [ending, setEnding] = useState({ missingPain: "", comment: "", contact: "", wantsResult: true, wantsTalk: false });
@@ -200,12 +209,21 @@ function Run({ survey, id, initial, onDone }: { survey: PublicSurvey; id: string
   const go = (s: Stage) => { setStage(s); setCommentOpen(false); scrollTop(); };
   const happen = cards.filter((c) => board.positions[c.id] === "acontece");
   const byId = useMemo(() => new Map(concepts.map((c) => [c.id, c])), [concepts]);
-  const suggestedIds = useMemo(() => new Set(orderConceptsForSurvey(concepts, board.positions, board.picks, id).filter((c) => c.suggested).map((c) => c.id)), [concepts, board.positions, board.picks, id]);
+  const suggestedIds = plan.suggested;
+  const moreLeft = plan.extra.filter((cid) => !order.includes(cid));
 
   function enterConcepts(positions = board.positions, picks = board.picks) {
-    setOrder(orderConceptsForSurvey(concepts, positions, picks, id).map((c) => c.id));
+    const next = makePlan(positions, picks, new Set(concepts.filter((c) => reactionFilled(reacts[c.id])).map((c) => c.id)));
+    setPlan(next);
+    setOrder(next.main);
     setConceptIdx(0);
     go("jogadas");
+  }
+
+  function openMore() {
+    setOrder((o) => [...o, ...moreLeft]);
+    setConceptIdx(order.length);
+    scrollTop();
   }
 
   function afterCards(positions: Record<string, Position>) {
@@ -312,6 +330,8 @@ function Run({ survey, id, initial, onDone }: { survey: PublicSurvey; id: string
         const names = seededOrder(c.names, `${id}:${c.id}`);
         const points = splitLines(c.howPoints);
         const last = conceptIdx >= order.length - 1;
+        const hasDetail = r.buyMode !== null || !!r.preferredName || !!r.ownName.trim() || r.pricingModels.length > 0 || r.budgetSources.length > 0 || !!r.accelerator.trim();
+        const detail = offerDetailOpen(r.makesSense, false) || hasDetail;
         return (
           <section className="space-y-4">
             <article className="rounded-2xl border-2 border-(--brand) bg-white p-5 shadow-sm">
@@ -330,37 +350,52 @@ function Run({ survey, id, initial, onDone }: { survey: PublicSurvey; id: string
             <div className="card space-y-5">
               <div><h3 className="mb-2 text-lg font-semibold text-(--forest)">Isso faz sentido para a sua instituição?</h3>
                 <Choice<MakesSense> label="Faz sentido?" options={MAKES_SENSE.map((k) => ({ key: k, label: MAKES_SENSE_LABEL[k] }))} value={r.makesSense} onPick={(k) => setReact(c.id, { makesSense: k })} /></div>
-              <div><h3 className="mb-2 text-lg font-semibold text-(--forest)">Se fosse contratar, como seria?</h3>
-                <Choice<BuyMode> label="Como contrataria" options={BUY_MODES.map((k) => ({ key: k, label: BUY_MODE_LABEL[k] }))} value={r.buyMode} onPick={(k) => setReact(c.id, { buyMode: k })} /></div>
-              {names.length > 0 && (
-                <div><h3 className="mb-2 text-lg font-semibold text-(--forest)">Qual nome descreve melhor?</h3>
-                  <div role="radiogroup" aria-label="Nome que descreve melhor" className="grid gap-2">
-                    {[...names, NO_NAME].map((n, i) => {
-                      const none = n === NO_NAME;
-                      return (
-                        <button key={n} type="button" role="radio" aria-checked={r.preferredName === n} onClick={() => setReact(c.id, { preferredName: r.preferredName === n ? "" : n })}
-                          className={`btn !h-auto !min-h-12 !justify-start !gap-3 !whitespace-normal !px-4 !py-2 !text-left !text-base !font-semibold ${r.preferredName === n ? "!border-(--brand) !bg-(--brand) !text-white" : ""}`}>
-                          <span className={`grid size-7 shrink-0 place-items-center rounded-full text-sm font-bold ${r.preferredName === n ? "bg-white text-(--brand)" : "bg-(--brand-100) text-(--brand-800)"}`}>{none ? "—" : String.fromCharCode(65 + i)}</span>{n}
-                        </button>
-                      );
-                    })}
-                  </div></div>
+              {detail && (
+                <>
+                  <div><h3 className="mb-2 text-lg font-semibold text-(--forest)">Se fosse contratar, como seria?</h3>
+                    <Choice<BuyMode> label="Como contrataria" options={BUY_MODES.map((k) => ({ key: k, label: BUY_MODE_LABEL[k] }))} value={r.buyMode} onPick={(k) => setReact(c.id, { buyMode: k })} /></div>
+                  <div><h3 className="mb-1 text-lg font-semibold text-(--forest)">Qual seria a melhor forma de pagar?</h3>
+                    <p className="mb-2 text-sm text-(--ink-3)">Pode marcar mais de uma.</p>
+                    <MultiChoice<PricingModel> big label="Melhor forma de pagar" options={PRICING_MODELS.map((k) => ({ key: k, label: PRICING_MODEL_LABEL[k] }))} value={r.pricingModels} onChange={(k) => setReact(c.id, { pricingModels: k })} /></div>
+                  <div><h3 className="mb-1 text-lg font-semibold text-(--forest)">De onde sairia o orçamento?</h3>
+                    <p className="mb-2 text-sm text-(--ink-3)">Pode marcar mais de uma.</p>
+                    <MultiChoice<BudgetSource> big label="De onde sairia o orçamento" options={BUDGET_SOURCES.map((k) => ({ key: k, label: BUDGET_SOURCE_LABEL[k] }))} value={r.budgetSources} onChange={(k) => setReact(c.id, { budgetSources: k })} /></div>
+                  <label className="block"><span className="label">O que faria vocês decidirem mais rápido? <span className="font-normal text-(--ink-3)">(opcional)</span></span>
+                    <textarea className="input min-h-20 w-full !text-base" maxLength={600} value={r.accelerator} onChange={(e) => setReact(c.id, { accelerator: e.target.value })} /></label>
+                  {names.length > 0 && (
+                    <div><h3 className="mb-2 text-lg font-semibold text-(--forest)">Qual nome descreve melhor?</h3>
+                      <div role="radiogroup" aria-label="Nome que descreve melhor" className="grid gap-2">
+                        {[...names, NO_NAME].map((n, i) => {
+                          const none = n === NO_NAME;
+                          return (
+                            <button key={n} type="button" role="radio" aria-checked={r.preferredName === n} onClick={() => setReact(c.id, { preferredName: r.preferredName === n ? "" : n })}
+                              className={`btn !h-auto !min-h-12 !justify-start !gap-3 !whitespace-normal !px-4 !py-2 !text-left !text-base !font-semibold ${r.preferredName === n ? "!border-(--brand) !bg-(--brand) !text-white" : ""}`}>
+                              <span className={`grid size-7 shrink-0 place-items-center rounded-full text-sm font-bold ${r.preferredName === n ? "bg-white text-(--brand)" : "bg-(--brand-100) text-(--brand-800)"}`}>{none ? "—" : String.fromCharCode(65 + i)}</span>{n}
+                            </button>
+                          );
+                        })}
+                      </div></div>
+                  )}
+                  <label className="block"><span className="label">Como você chamaria isso na sua instituição? <span className="font-normal text-(--ink-3)">(opcional)</span></span>
+                    <input className="input !min-h-12 w-full !text-base" maxLength={200} value={r.ownName} onChange={(e) => setReact(c.id, { ownName: e.target.value })} /></label>
+                </>
               )}
-              <label className="block"><span className="label">Como você chamaria isso na sua instituição? <span className="font-normal text-(--ink-3)">(opcional)</span></span>
-                <input className="input !min-h-12 w-full !text-base" maxLength={200} value={r.ownName} onChange={(e) => setReact(c.id, { ownName: e.target.value })} /></label>
-              <label className="block"><span className="label">O que falta ou sobra nesta ideia? <span className="font-normal text-(--ink-3)">(opcional)</span></span>
-                <textarea className="input min-h-20 w-full !text-base" maxLength={600} value={r.missing} onChange={(e) => setReact(c.id, { missing: e.target.value })} /></label>
+              {(r.makesSense !== null || !!r.missing.trim()) && (
+                <label className="block"><span className="label">O que falta ou sobra nesta ideia? <span className="font-normal text-(--ink-3)">(opcional)</span></span>
+                  <textarea className="input min-h-20 w-full !text-base" maxLength={600} value={r.missing} onChange={(e) => setReact(c.id, { missing: e.target.value })} /></label>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button type="button" className="btn btn-ghost" disabled={conceptIdx === 0} onClick={() => { setConceptIdx(conceptIdx - 1); scrollTop(); }}><Icon name="arrow_back" size={18} />Anterior</button>
               <div className="flex flex-wrap gap-2">
+                {last && moreLeft.length > 0 && <button type="button" className="btn" onClick={openMore}>Opinar sobre mais {moreLeft.length} ideia{moreLeft.length === 1 ? "" : "s"}</button>}
                 {!last && <button type="button" className="btn" onClick={() => go("fecho")}><Icon name="send" size={16} />Enviar agora{answeredConcepts ? ` (${answeredConcepts} ideia${answeredConcepts === 1 ? "" : "s"})` : ""}</button>}
                 <button type="button" className="btn btn-primary" onClick={() => (last ? go("fecho") : (setConceptIdx(conceptIdx + 1), scrollTop()))}>
                   {last ? "Concluir" : reactionFilled(r) ? "Próxima ideia" : "Pular"}<Icon name="arrow_forward" size={18} /></button>
               </div>
             </div>
-            <p className="text-center text-sm text-(--ink-3)">Há {order.length} ideias. Responda quantas quiser: quando cansar, toque em “Enviar agora”.</p>
+            <p className="text-center text-sm text-(--ink-3)">Escolhemos {order.length} ideias para você{moreLeft.length > 0 ? `; há mais ${moreLeft.length} se quiser ajudar ainda mais` : ""}. Quando quiser parar, toque em “Enviar agora”.</p>
           </section>
         );
       })())}

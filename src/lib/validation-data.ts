@@ -1,6 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { effectivePitch, type PitchData } from "@/lib/book";
-import { painBand, type Source, type SurveyStatus, type AnswerRow, type BuyMode, type MakesSense, type OfferReactionRow, type OfferRole, type PainBand, type Position, type ReactionRow, type ReviewStatus, type SameDecider, type Verdict } from "@/lib/validation";
+import {
+  BUDGET_SOURCES, PRICING_MODELS, painBand, pickKnown, type Source, type SurveyStatus, type AnswerRow, type BuyMode, type MakesSense, type OfferReactionRow, type OfferRole, type PainBand, type Position, type ReactionRow,
+  type ReferralKind, type ReferralStatus, type ReviewStatus, type SameDecider, type Verdict,
+} from "@/lib/validation";
 
 export interface CardRow { id: string; sort: number; text: string; roles: string; sources: string; active: boolean }
 /** Oferta que compõe uma combinação. `description` é a da própria oferta, usada quando não há texto próprio para o cliente. */
@@ -22,9 +25,26 @@ export interface ReviewRow {
 type Row = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
+const toCard = (r: Row): CardRow => ({ id: r.id as string, sort: Number(r.sort), text: str(r.text), roles: str(r.roles), sources: str(r.sources), active: r.active !== false });
+
+/** Cartões do segmento. Os que o cliente acrescentou numa entrevista (cartão em branco) ficam de fora até o líder promovê-los. */
 export async function loadCards(supabase: SupabaseClient, segmentId: string): Promise<CardRow[]> {
-  const { data } = await supabase.from("validation_cards").select("id,sort,text,roles,sources,active").eq("segment_id", segmentId).order("sort").order("created_at");
-  return ((data ?? []) as Row[]).map((r) => ({ id: r.id as string, sort: Number(r.sort), text: str(r.text), roles: str(r.roles), sources: str(r.sources), active: r.active !== false }));
+  const { data } = await supabase.from("validation_cards").select("id,sort,text,roles,sources,active").eq("segment_id", segmentId).is("interview_id", null).order("sort").order("created_at");
+  return ((data ?? []) as Row[]).map(toCard);
+}
+
+/** Cartões que o cliente acrescentou nesta entrevista (cartão em branco). */
+export async function loadInterviewCards(supabase: SupabaseClient, interviewId: string): Promise<CardRow[]> {
+  const { data } = await supabase.from("validation_cards").select("id,sort,text,roles,sources,active").eq("interview_id", interviewId).order("created_at");
+  return ((data ?? []) as Row[]).map(toCard);
+}
+
+/** Dor sugerida por um cliente, à espera de o líder promover ou descartar. */
+export interface SuggestedCard { id: string; text: string; interviewId: string; dismissed: boolean; createdAt: string }
+
+export async function loadSuggestedCards(supabase: SupabaseClient, segmentId: string): Promise<SuggestedCard[]> {
+  const { data } = await supabase.from("validation_cards").select("id,text,interview_id,dismissed,created_at").eq("segment_id", segmentId).not("interview_id", "is", null).order("created_at");
+  return ((data ?? []) as Row[]).map((r) => ({ id: r.id as string, text: str(r.text), interviewId: r.interview_id as string, dismissed: r.dismissed === true, createdAt: str(r.created_at) }));
 }
 
 export async function loadConcepts(supabase: SupabaseClient, segmentId: string, buCodeById: ReadonlyMap<string, string>): Promise<ConceptRow[]> {
@@ -83,10 +103,11 @@ export async function loadAnswers(supabase: SupabaseClient, interviewIds: string
 
 export async function loadReactions(supabase: SupabaseClient, interviewIds: string[]): Promise<ReactionRow[]> {
   if (!interviewIds.length) return [];
-  const { data } = await supabase.from("validation_reactions").select("interview_id,concept_id,makes_sense,buy_mode,same_decider,buyer,barrier,missing,preferred_name,own_name").in("interview_id", interviewIds);
+  const { data } = await supabase.from("validation_reactions").select("interview_id,concept_id,makes_sense,buy_mode,same_decider,buyer,barrier,missing,preferred_name,own_name,pricing_models,budget_sources,depends_on,accelerator").in("interview_id", interviewIds);
   return ((data ?? []) as Row[]).map((r) => ({
     interviewId: r.interview_id as string, conceptId: r.concept_id as string, makesSense: (r.makes_sense as MakesSense | null) ?? null, buyMode: (r.buy_mode as BuyMode | null) ?? null, sameDecider: (r.same_decider as SameDecider | null) ?? null,
     buyer: str(r.buyer), barrier: str(r.barrier), missing: str(r.missing), preferredName: str(r.preferred_name), ownName: str(r.own_name),
+    pricingModels: pickKnown(PRICING_MODELS, r.pricing_models), budgetSources: pickKnown(BUDGET_SOURCES, r.budget_sources), dependsOn: str(r.depends_on), accelerator: str(r.accelerator),
   }));
 }
 
@@ -158,7 +179,7 @@ export async function loadConceptList(supabase: SupabaseClient): Promise<Concept
 
 export async function loadCardList(supabase: SupabaseClient): Promise<CardListRow[]> {
   const [cR, aR] = await Promise.all([
-    supabase.from("validation_cards").select("id,segment_id,sort,text,roles,active").order("sort").order("created_at"),
+    supabase.from("validation_cards").select("id,segment_id,sort,text,roles,active").is("interview_id", null).order("sort").order("created_at"),
     supabase.from("validation_answers").select("card_id,interview_id"),
   ]);
   const used = countBy((aR.data ?? []) as Row[], "card_id");
@@ -193,3 +214,24 @@ export async function loadSurveyContacts(supabase: SupabaseClient, segmentId: st
   const { data } = await supabase.from("validation_survey_contacts").select("id,survey_id,contact,wants_result,wants_talk,created_at").eq("segment_id", segmentId).order("created_at", { ascending: false });
   return ((data ?? []) as Row[]).map((r) => ({ id: r.id as string, surveyId: r.survey_id as string, contact: str(r.contact), wantsResult: r.wants_result === true, wantsTalk: r.wants_talk === true, createdAt: str(r.created_at) }));
 }
+
+/** Pessoa ou grupo indicado ao final de uma entrevista. */
+export interface ReferralRow {
+  id: string; interviewId: string | null; kind: ReferralKind; name: string; role: string; org: string; contact: string; note: string; mayCite: boolean; status: ReferralStatus; createdAt: string;
+}
+
+export async function loadReferrals(supabase: SupabaseClient, segmentId: string): Promise<ReferralRow[]> {
+  const { data } = await supabase.from("validation_referrals").select("id,interview_id,kind,name,role,org,contact,note,may_cite,status,created_at").eq("segment_id", segmentId).order("created_at", { ascending: false });
+  return ((data ?? []) as Row[]).map(toReferral);
+}
+
+/** As indicações feitas numa entrevista. */
+export async function loadInterviewReferrals(supabase: SupabaseClient, interviewId: string): Promise<ReferralRow[]> {
+  const { data } = await supabase.from("validation_referrals").select("id,interview_id,kind,name,role,org,contact,note,may_cite,status,created_at").eq("interview_id", interviewId).order("created_at");
+  return ((data ?? []) as Row[]).map(toReferral);
+}
+
+const toReferral = (r: Row): ReferralRow => ({
+  id: r.id as string, interviewId: (r.interview_id as string | null) ?? null, kind: r.kind === "grupo" ? "grupo" : "pessoa", name: str(r.name), role: str(r.role), org: str(r.org), contact: str(r.contact),
+  note: str(r.note), mayCite: r.may_cite === true, status: (["contatada", "concluida", "descartada"] as const).find((x) => x === r.status) ?? "indicada", createdAt: str(r.created_at),
+});
