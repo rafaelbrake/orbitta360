@@ -5,7 +5,10 @@ import { flash } from "@/lib/flash";
 import { requireProfile } from "@/lib/session";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isToken } from "@/lib/survey-public";
-import { SURVEY_MAX_RESPONSES, clip, isBuyMode, isMakesSense, isPosition, isUf, optionLines, type AnswerRow, type BuyMode, type MakesSense } from "@/lib/validation";
+import {
+  BUDGET_SOURCES, PRICING_MODELS, SURVEY_MAX_RESPONSES, clip, isBuyMode, isMakesSense, isPosition, isUf, optionLines, pickKnown,
+  type AnswerRow, type BudgetSource, type BuyMode, type MakesSense, type PricingModel,
+} from "@/lib/validation";
 import type { SaveResult } from "@/app/actions/bu";
 
 const isUuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v);
@@ -59,7 +62,10 @@ export async function startSurvey(token: string, p: SurveyProfileInput, trap: st
   return { ok: true, id: data[0].id as string };
 }
 
-export interface SurveyReactionInput { makesSense: MakesSense | null; buyMode: BuyMode | null; preferredName: string; ownName: string; missing: string }
+export interface SurveyReactionInput {
+  makesSense: MakesSense | null; buyMode: BuyMode | null; preferredName: string; ownName: string; missing: string;
+  pricingModels: PricingModel[]; budgetSources: BudgetSource[]; accelerator: string;
+}
 export interface SurveyProgress { answers: AnswerRow[]; reactions: Record<string, SurveyReactionInput> }
 
 /** Retoma uma resposta em andamento (quem fechou a aba e voltou). */
@@ -69,7 +75,7 @@ export async function resumeSurvey(token: string, id: string): Promise<({ ok: tr
   if (!own.ok) return own;
   const [a, r] = await Promise.all([
     db.from("validation_answers").select("card_id,position,rank,comment").eq("interview_id", id),
-    db.from("validation_reactions").select("concept_id,makes_sense,buy_mode,preferred_name,own_name,missing").eq("interview_id", id),
+    db.from("validation_reactions").select("concept_id,makes_sense,buy_mode,preferred_name,own_name,missing,pricing_models,budget_sources,accelerator").eq("interview_id", id),
   ]);
   return {
     ok: true,
@@ -77,6 +83,7 @@ export async function resumeSurvey(token: string, id: string): Promise<({ ok: tr
     reactions: Object.fromEntries((r.data ?? []).map((x) => [x.concept_id as string, {
       makesSense: (x.makes_sense as MakesSense | null) ?? null, buyMode: (x.buy_mode as BuyMode | null) ?? null,
       preferredName: String(x.preferred_name ?? ""), ownName: String(x.own_name ?? ""), missing: String(x.missing ?? ""),
+      pricingModels: pickKnown(PRICING_MODELS, x.pricing_models), budgetSources: pickKnown(BUDGET_SOURCES, x.budget_sources), accelerator: String(x.accelerator ?? ""),
     }])),
   };
 }
@@ -116,7 +123,8 @@ export async function saveSurveyReaction(token: string, id: string, conceptId: s
   if (!c) return fail("Dados inválidos.");
   const { error } = await db.from("validation_reactions").upsert({
     interview_id: id, concept_id: conceptId, makes_sense: v.makesSense, buy_mode: v.buyMode,
-    preferred_name: clip(v.preferredName, 200), own_name: clip(v.ownName, 200), missing: clip(v.missing, 600), updated_at: now(),
+    preferred_name: clip(v.preferredName, 200), own_name: clip(v.ownName, 200), missing: clip(v.missing, 600),
+    pricing_models: pickKnown(PRICING_MODELS, v.pricingModels), budget_sources: pickKnown(BUDGET_SOURCES, v.budgetSources), accelerator: clip(v.accelerator, 600), updated_at: now(),
   }, { onConflict: "interview_id,concept_id" });
   if (error) return fail(GENERIC);
   return { ok: true, savedAt: now() };

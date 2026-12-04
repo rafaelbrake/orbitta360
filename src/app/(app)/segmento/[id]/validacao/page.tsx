@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { deleteInterview, startInterview } from "@/app/actions/validation";
+import { deleteInterview, deleteReferralForm, dismissSuggestedCardForm, promoteSuggestedCardForm, setReferralStatusForm, startInterview } from "@/app/actions/validation";
 import { ConfirmSubmit } from "@/components/ConfirmSubmit";
 import { Flash } from "@/components/Flash";
 import { Icon } from "@/components/Icon";
@@ -9,10 +9,14 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { BackLink, Notice, PageHeader, ProgressBar, Tabs } from "@/components/ui";
 import { requireSegmentAccess } from "@/lib/segment-data";
 import {
-  BUY_MODE_LABEL, BUY_MODES, COVERAGE_TARGET, GOAL, MAKES_SENSE, MAKES_SENSE_LABEL, SAME_DECIDER, SAME_DECIDER_LABEL, TOP, groupByProfile, progressOf, quoteLines, summarizeCards, summarizeConcepts, topCards,
+  BUDGET_SOURCES, BUDGET_SOURCE_LABEL, BUY_MODE_LABEL, BUY_MODES, COVERAGE_TARGET, GOAL, MAKES_SENSE, MAKES_SENSE_LABEL, PRICING_MODELS, PRICING_MODEL_LABEL, REFERRAL_KIND_LABEL, REFERRAL_STATUS, REFERRAL_STATUS_LABEL,
+  SAME_DECIDER, SAME_DECIDER_LABEL, TOP, answerLabel, groupByProfile, progressOf, quoteLines, summarizeCards, summarizeConcepts, topCards,
   type ProfileGroup,
 } from "@/lib/validation";
-import { loadAnswers, loadCards, loadConcepts, loadInterviews, loadOfferReactions, loadReactions, loadReviewRows, loadSurveyContacts, loadSurveys } from "@/lib/validation-data";
+import {
+  loadAnswers, loadCards, loadConcepts, loadInterviews, loadOfferReactions, loadReactions, loadReferrals, loadReviewRows, loadSuggestedCards, loadSurveyContacts, loadSurveys,
+  type ReferralRow, type SuggestedCard,
+} from "@/lib/validation-data";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 const brDate = (iso: string) => (iso ? new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(`${iso}T00:00:00Z`)) : "");
@@ -22,13 +26,14 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
   const { id } = await params;
   const sp = await searchParams;
   const { supabase, config, segment } = await requireSegmentAccess(id);
-  const tab = sp.tab === "resultados" ? "resultados" : sp.tab === "pesquisa" ? "pesquisa" : "entrevistas";
+  const tab = sp.tab === "resultados" ? "resultados" : sp.tab === "pesquisa" ? "pesquisa" : sp.tab === "indicacoes" ? "indicacoes" : "entrevistas";
   const origem = sp.origem === "pesquisa" ? "pesquisa" : sp.origem === "todas" ? "todas" : "entrevistas";
   const base = `/segmento/${id}/validacao`;
 
   const buCode = new Map(config.bus.map((b) => [b.id, b.code]));
-  const [cardsAll, conceptsAll, everyone, review, surveys, contacts] = await Promise.all([
+  const [cardsAll, conceptsAll, everyone, review, surveys, contacts, suggested, referrals] = await Promise.all([
     loadCards(supabase, id), loadConcepts(supabase, id, buCode), loadInterviews(supabase, id), loadReviewRows(supabase, id, buCode), loadSurveys(supabase, id), loadSurveyContacts(supabase, id),
+    loadSuggestedCards(supabase, id), loadReferrals(supabase, id),
   ]);
   const cards = cardsAll.filter((c) => c.active);
   const concepts = conceptsAll.filter((c) => c.active);
@@ -92,10 +97,12 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
 
       {cards.length === 0 && <Notice tone="warn" className="mb-4">Ainda não há cartões de dor neste segmento. Cadastre em <Link href={`/admin/cartoes?segmento=${id}`} className="font-semibold underline">Cartões de dor</Link> antes de entrevistar.</Notice>}
 
-      <Tabs current={tab} items={[{ key: "entrevistas", label: `Entrevistas (${interviews.length})`, href: base }, { key: "pesquisa", label: `Pesquisa por link (${responses.length})`, href: `${base}?tab=pesquisa` }, { key: "resultados", label: "Resultados", href: `${base}?tab=resultados` }]} />
+      <Tabs current={tab} items={[{ key: "entrevistas", label: `Entrevistas (${interviews.length})`, href: base }, { key: "pesquisa", label: `Pesquisa por link (${responses.length})`, href: `${base}?tab=pesquisa` }, { key: "indicacoes", label: `Indicações (${referrals.length})`, href: `${base}?tab=indicacoes` }, { key: "resultados", label: "Resultados", href: `${base}?tab=resultados` }]} />
 
       {tab === "pesquisa" ? (
         <SurveyCampaigns segmentId={id} segmentName={segment.name} surveys={surveys} responses={responses} contacts={contacts} cardCount={cards.length} conceptCount={concepts.length} answered={answered} />
+      ) : tab === "indicacoes" ? (
+        <Referrals segmentId={id} referrals={referrals} interviews={everyone} />
       ) : tab === "entrevistas" ? (
         <div className="space-y-5">
           <form action={startInterview} className="card">
@@ -143,7 +150,7 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
         </div>
       ) : (
         <Results
-          segmentBase={base}
+          segmentBase={base} segmentId={id} suggested={suggested} answers={answers} interviews={everyone}
           cards={cards} concepts={concepts}
           concluded={poolDone}
           origem={origem} counts={{ entrevistas: concluded.length, pesquisa: responses.filter((i) => i.status === "concluida").length }}
@@ -162,8 +169,8 @@ export default async function ValidacaoPage({ params, searchParams }: { params: 
 
 const ORIGEM_LABEL = { entrevistas: "Entrevistas", pesquisa: "Pesquisa por link", todas: "Todas" } as const;
 
-function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptStats, origem, counts, profiles }: {
-  segmentBase: string; cards: Awaited<ReturnType<typeof loadCards>>; concepts: Awaited<ReturnType<typeof loadConcepts>>; concluded: Awaited<ReturnType<typeof loadInterviews>>;
+function Results({ segmentBase, segmentId, suggested, answers, interviews, cards, concepts, concluded, cardStats, conceptStats, origem, counts, profiles }: {
+  segmentBase: string; segmentId: string; suggested: SuggestedCard[]; answers: Awaited<ReturnType<typeof loadAnswers>>; interviews: Awaited<ReturnType<typeof loadInterviews>>; cards: Awaited<ReturnType<typeof loadCards>>; concepts: Awaited<ReturnType<typeof loadConcepts>>; concluded: Awaited<ReturnType<typeof loadInterviews>>;
   cardStats: ReturnType<typeof summarizeCards>; conceptStats: ReturnType<typeof summarizeConcepts>;
   origem: keyof typeof ORIGEM_LABEL; counts: { entrevistas: number; pesquisa: number }; profiles: { title: string; groups: ProfileGroup[] }[];
 }) {
@@ -177,7 +184,8 @@ function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptSt
       ))}
     </nav>
   );
-  if (n === 0) return <div className="space-y-4">{chips}<p className="rounded-xl border border-dashed border-(--line-strong) p-6 text-(--ink-3)">Os resultados aparecem aqui quando houver {origem === "pesquisa" ? "respostas enviadas" : "entrevistas concluídas"}.</p></div>;
+  const suggestedBlock = <SuggestedCards segmentId={segmentId} suggested={suggested} answers={answers} interviews={interviews} />;
+  if (n === 0) return <div className="space-y-4">{chips}<p className="rounded-xl border border-dashed border-(--line-strong) p-6 text-(--ink-3)">Os resultados aparecem aqui quando houver {origem === "pesquisa" ? "respostas enviadas" : "entrevistas concluídas"}.</p>{suggestedBlock}</div>;
   const text = new Map(cards.map((c) => [c.id, c.text]));
   const ranked = [...cardStats].filter((s) => s.answered > 0).sort((a, b) => b.top - a.top || b.acontece - a.acontece || (a.meanRank ?? 99) - (b.meanRank ?? 99));
   const title = new Map(concepts.map((c) => [c.id, c.title]));
@@ -213,6 +221,8 @@ function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptSt
           </table>
         </div>
       </section>
+
+      {suggestedBlock}
 
       {concepts.some((c) => c.active) && (
         <section>
@@ -252,6 +262,10 @@ function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptSt
                       </ul>
                     </div>
                   )}
+                  {PRICING_MODELS.some((k) => s.pricing[k] > 0) && <p><b>Melhor forma de contratar:</b> {PRICING_MODELS.filter((k) => s.pricing[k] > 0).map((k) => `${PRICING_MODEL_LABEL[k]} ${s.pricing[k]}`).join(" · ")}</p>}
+                  {BUDGET_SOURCES.some((k) => s.budget[k] > 0) && <p><b>De onde sairia o orçamento:</b> {BUDGET_SOURCES.filter((k) => s.budget[k] > 0).map((k) => `${BUDGET_SOURCE_LABEL[k]} ${s.budget[k]}`).join(" · ")}</p>}
+                  {s.dependsOn.length > 0 && <p><b>Depende de:</b> {s.dependsOn.map((x) => `“${x}”`).join(" · ")}</p>}
+                  {s.accelerators.length > 0 && <p><b>O que aceleraria o fechamento:</b> {s.accelerators.map((x) => `“${x}”`).join(" · ")}</p>}
                   {votes.length > 0 && <p><b>Nome preferido:</b> {votes.map(([name, v]) => `${name} (${v})`).join(" · ")}</p>}
                   {s.ownNames.length > 0 && <p><b>Como o cliente chamaria:</b> {s.ownNames.map((x) => `“${x}”`).join(", ")}</p>}
                   {s.buyers.length > 0 && <p><b>Quem compraria:</b> {s.buyers.join("; ")}</p>}
@@ -300,6 +314,83 @@ function Results({ segmentBase, cards, concepts, concluded, cardStats, conceptSt
           <ul className="card m-0 grid gap-1.5 pl-9 text-sm">{quotes.map((x, i) => <li key={i}>“{x.q}”{x.who && <span className="text-(--ink-3)"> ({x.who})</span>}</li>)}</ul>
         </section>
       )}
+    </div>
+  );
+}
+
+const WHO = (i: { role: string; orgType: string; orgSize: string } | undefined) => (i ? [i.role, i.orgType, i.orgSize].filter(Boolean).join(" · ") : "") || "entrevistado sem cargo informado";
+
+/** Dores que o cliente acrescentou no cartão em branco: o líder promove (vira cartão do segmento) ou descarta. */
+function SuggestedCards({ segmentId, suggested, answers, interviews }: {
+  segmentId: string; suggested: SuggestedCard[]; answers: Awaited<ReturnType<typeof loadAnswers>>; interviews: Awaited<ReturnType<typeof loadInterviews>>;
+}) {
+  if (!suggested.length) return null;
+  const iv = new Map(interviews.map((i) => [i.id, i]));
+  const open = suggested.filter((c) => !c.dismissed), dismissed = suggested.filter((c) => c.dismissed);
+  const row = (c: SuggestedCard) => {
+    const a = answers.find((x) => x.cardId === c.id);
+    return (
+      <li key={c.id} className="flex list-none flex-wrap items-start gap-3 border-b border-(--line) px-4 py-3 last:border-0">
+        <div className="min-w-0 flex-1">
+          <p>{c.text}</p>
+          <p className="mt-0.5 text-xs text-(--ink-3)">{WHO(iv.get(c.interviewId))} · {answerLabel(a)}</p>
+        </div>
+        <div className="flex gap-2">
+          {!c.dismissed && (
+            <form action={promoteSuggestedCardForm}><input type="hidden" name="segment_id" value={segmentId} /><input type="hidden" name="id" value={c.id} />
+              <SubmitButton className="btn btn-sm btn-primary" pendingLabel="Promovendo…"><Icon name="add" size={14} />Promover a cartão</SubmitButton></form>
+          )}
+          <form action={dismissSuggestedCardForm}><input type="hidden" name="segment_id" value={segmentId} /><input type="hidden" name="id" value={c.id} /><input type="hidden" name="dismissed" value={c.dismissed ? "0" : "1"} />
+            <SubmitButton className="btn btn-sm" pendingLabel="…">{c.dismissed ? "Reabrir" : "Descartar"}</SubmitButton></form>
+        </div>
+      </li>
+    );
+  };
+  return (
+    <section>
+      <h2 className="mb-1">Dores sugeridas pelos clientes</h2>
+      <p className="mb-2 text-sm text-(--ink-3)">Citadas no cartão “em branco”. Ao promover, a dor vira cartão do segmento: entra nas próximas entrevistas e na pesquisa por link.</p>
+      <ul className="card m-0 !p-0">{open.map(row)}</ul>
+      {dismissed.length > 0 && (
+        <details className="mt-2"><summary className="cursor-pointer text-sm text-(--ink-3)">Descartadas ({dismissed.length})</summary><ul className="card m-0 mt-2 !p-0">{dismissed.map(row)}</ul></details>
+      )}
+    </section>
+  );
+}
+
+/** Pessoas a ouvir e grupos para a pesquisa por link, indicados nas entrevistas. Guarda nome e contato, por isso só a Diretoria e o líder veem. */
+function Referrals({ segmentId, referrals, interviews }: { segmentId: string; referrals: ReferralRow[]; interviews: Awaited<ReturnType<typeof loadInterviews>> }) {
+  const iv = new Map(interviews.map((i) => [i.id, i]));
+  if (!referrals.length) return <p className="rounded-xl border border-dashed border-(--line-strong) p-6 text-(--ink-3)">Nenhuma indicação ainda. No fim de cada entrevista, pergunte quem mais ouvir e se o entrevistado conhece um grupo para a pesquisa por link.</p>;
+  const block = (title: string, list: ReferralRow[]) => list.length > 0 && (
+    <section>
+      <h2 className="mb-2">{title} ({list.length})</h2>
+      <ul className="card m-0 !p-0">
+        {list.map((r) => (
+          <li key={r.id} className="flex list-none flex-wrap items-start gap-3 border-b border-(--line) px-4 py-3 last:border-0">
+            <div className="min-w-0 flex-1 text-sm">
+              <p><b>{r.name}</b>{[r.role, r.org].filter(Boolean).length > 0 && <span className="text-(--ink-2)"> · {[r.role, r.org].filter(Boolean).join(" · ")}</span>}</p>
+              {r.contact && <p className="text-(--ink-2)">{r.contact}</p>}
+              {r.note && <p className="text-(--ink-3)">{r.note}</p>}
+              <p className="mt-0.5 text-xs text-(--ink-3)">Indicada em {r.interviewId ? WHO(iv.get(r.interviewId)) : "entrevista apagada"}{r.kind === "pessoa" ? (r.mayCite ? " · pode citar quem indicou" : " · não citar quem indicou") : ""}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <form action={setReferralStatusForm} className="flex items-center gap-1.5"><input type="hidden" name="segment_id" value={segmentId} /><input type="hidden" name="id" value={r.id} />
+                <select name="status" defaultValue={r.status} className="input !min-h-9 text-sm" aria-label="Situação da indicação">{REFERRAL_STATUS.map((k) => <option key={k} value={k}>{REFERRAL_STATUS_LABEL[k]}</option>)}</select>
+                <SubmitButton className="btn btn-sm" pendingLabel="…">Atualizar</SubmitButton></form>
+              <form action={deleteReferralForm}><input type="hidden" name="segment_id" value={segmentId} /><input type="hidden" name="id" value={r.id} />
+                <ConfirmSubmit className="btn btn-sm btn-ghost btn-danger" danger title="Apagar a indicação?" message="O nome e o contato serão apagados. Não dá para desfazer." confirmLabel="Apagar"><Icon name="delete" size={14} />Apagar</ConfirmSubmit></form>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+  return (
+    <div className="space-y-5">
+      <Notice tone="info">Aqui ficam nome e contato de quem foi indicado. Só a Diretoria Corporativa e o líder do segmento veem. {REFERRAL_KIND_LABEL.pessoa}s viram novas entrevistas; {REFERRAL_KIND_LABEL.grupo.toLowerCase()}s viram campanhas da pesquisa por link.</Notice>
+      {block("Pessoas a ouvir", referrals.filter((r) => r.kind === "pessoa"))}
+      {block("Grupos para a pesquisa por link", referrals.filter((r) => r.kind === "grupo"))}
     </div>
   );
 }

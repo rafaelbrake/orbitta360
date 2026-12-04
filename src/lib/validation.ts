@@ -33,6 +33,38 @@ export type SameDecider = (typeof SAME_DECIDER)[number];
 export const SAME_DECIDER_LABEL: Record<SameDecider, string> = { mesma: "A mesma pessoa decide tudo", diferentes: "Pessoas diferentes decidem", nao_sei: "Não sei" };
 export const isSameDecider = (v: unknown): v is SameDecider => typeof v === "string" && (SAME_DECIDER as readonly string[]).includes(v);
 
+/** Como o cliente preferiria contratar (pode apontar mais de uma forma). */
+export const PRICING_MODELS = ["assinatura", "uso", "projeto", "resultado", "licenca", "outro"] as const;
+export type PricingModel = (typeof PRICING_MODELS)[number];
+export const PRICING_MODEL_LABEL: Record<PricingModel, string> = {
+  assinatura: "Assinatura mensal", uso: "Por uso ou volume", projeto: "Projeto fechado", resultado: "Por resultado", licenca: "Licença e suporte", outro: "Outro",
+};
+export const isPricingModel = (v: unknown): v is PricingModel => typeof v === "string" && (PRICING_MODELS as readonly string[]).includes(v);
+
+/** De onde sairia o dinheiro (pode apontar mais de uma origem). */
+export const BUDGET_SOURCES = ["ti", "negocio", "investimento", "varias", "outro"] as const;
+export type BudgetSource = (typeof BUDGET_SOURCES)[number];
+export const BUDGET_SOURCE_LABEL: Record<BudgetSource, string> = {
+  ti: "Orçamento de TI", negocio: "Da área ou da operação", investimento: "Investimento (projeto)", varias: "Várias áreas dividem", outro: "Outro",
+};
+export const isBudgetSource = (v: unknown): v is BudgetSource => typeof v === "string" && (BUDGET_SOURCES as readonly string[]).includes(v);
+
+/** Só as opções conhecidas, sem repetir e na ordem da lista (entrada vinda da tela ou do banco). */
+export function pickKnown<T extends string>(all: readonly T[], v: unknown): T[] {
+  const set = new Set(Array.isArray(v) ? v : []);
+  return all.filter((k) => set.has(k));
+}
+
+/** Indicações do fim da entrevista: pessoas a ouvir e grupos para a pesquisa por link. */
+export const REFERRAL_KINDS = ["pessoa", "grupo"] as const;
+export type ReferralKind = (typeof REFERRAL_KINDS)[number];
+export const REFERRAL_KIND_LABEL: Record<ReferralKind, string> = { pessoa: "Pessoa", grupo: "Grupo" };
+export const isReferralKind = (v: unknown): v is ReferralKind => typeof v === "string" && (REFERRAL_KINDS as readonly string[]).includes(v);
+export const REFERRAL_STATUS = ["indicada", "contatada", "concluida", "descartada"] as const;
+export type ReferralStatus = (typeof REFERRAL_STATUS)[number];
+export const REFERRAL_STATUS_LABEL: Record<ReferralStatus, string> = { indicada: "Indicada", contatada: "Contatada", concluida: "Ouvida ou pesquisa enviada", descartada: "Descartada" };
+export const isReferralStatus = (v: unknown): v is ReferralStatus => typeof v === "string" && (REFERRAL_STATUS as readonly string[]).includes(v);
+
 export const OFFER_ROLES = ["entrada", "complemento"] as const;
 export type OfferRole = (typeof OFFER_ROLES)[number];
 export const OFFER_ROLE_LABEL: Record<OfferRole, string> = { entrada: "Porta de entrada", complemento: "Complemento" };
@@ -72,6 +104,10 @@ export function buildBoard(cardIds: readonly string[], answers: readonly AnswerR
   board.acontece.sort((x, y) => (byCard.get(x)!.rank ?? Infinity) - (byCard.get(y)!.rank ?? Infinity) || order.get(x)! - order.get(y)!);
   return board;
 }
+
+/** Onde o cliente pôs um cartão, em palavras (para os resultados e o relatório). */
+export const answerLabel = (a: Pick<AnswerRow, "position" | "rank"> | undefined): string =>
+  !a ? "Sem posição" : a.position === "acontece" ? (a.rank ? `Acontece · nº ${a.rank} no que mais pesa` : "Acontece") : POSITION_LABEL[a.position];
 
 export const columnOf = (board: Board, cardId: string): Column | null => COLUMNS.find((c) => board[c].includes(cardId)) ?? null;
 
@@ -140,14 +176,15 @@ export const COVERAGE_TARGET = 3;
  * que ele não conhece ou não posicionou. Combinações de dores que ele disse que NÃO acontecem só entram como opcionais.
  * O que já tem reação nesta entrevista fica sempre no roteiro, para nunca esconder trabalho feito.
  * Não há sorteio: o que decide é o que pesa para quem responde e o que ainda falta de cobertura.
+ * `top` é quantas dores o cliente destacou como as que mais pesam (na pesquisa ele pode destacar menos que TOP).
  */
 export function planConversationConcepts<T extends { id: string; cardId: string | null; sort: number }>(
-  concepts: readonly T[], board: Board, coverage: Readonly<Record<string, number>>, pinned: ReadonlySet<string> = new Set(), size = CONVERSATION_COMBOS,
+  concepts: readonly T[], board: Board, coverage: Readonly<Record<string, number>>, pinned: ReadonlySet<string> = new Set(), size = CONVERSATION_COMBOS, top = TOP,
 ): { main: (T & { suggested: boolean })[]; extra: (T & { suggested: boolean })[] } {
   const rank = (c: T) => { const i = c.cardId ? board.acontece.indexOf(c.cardId) : -1; return i < 0 ? Infinity : i; };
   const said = (c: T) => (c.cardId && board.nao_acontece.includes(c.cardId) ? "nao" : "ok");
   const seen = (c: T) => coverage[c.id] ?? 0;
-  const tier = (c: T) => (rank(c) < TOP ? 0 : rank(c) !== Infinity ? 1 : said(c) === "nao" ? 3 : 2);
+  const tier = (c: T) => (rank(c) < top ? 0 : rank(c) !== Infinity ? 1 : said(c) === "nao" ? 3 : 2);
   const full = concepts
     .map((c) => ({ ...c, suggested: tier(c) === 0 }))
     .sort((a, b) => tier(a) - tier(b) || (tier(a) === 0 ? rank(a) - rank(b) : seen(a) - seen(b) || rank(a) - rank(b)) || a.sort - b.sort);
@@ -186,13 +223,18 @@ export function summarizeCards(cardIds: readonly string[], answers: readonly (An
 }
 
 export interface OfferReactionRow { interviewId: string; conceptId: string; offerId: string; verdict: Verdict | null; decider: string; note: string }
-export interface ReactionRow { interviewId: string; conceptId: string; makesSense: MakesSense | null; buyMode: BuyMode | null; sameDecider: SameDecider | null; buyer: string; barrier: string; missing: string; preferredName: string; ownName: string }
+export interface ReactionRow {
+  interviewId: string; conceptId: string; makesSense: MakesSense | null; buyMode: BuyMode | null; sameDecider: SameDecider | null; buyer: string; barrier: string; missing: string; preferredName: string; ownName: string;
+  pricingModels: PricingModel[]; budgetSources: BudgetSource[]; dependsOn: string; accelerator: string;
+}
 export interface ConceptStat {
   conceptId: string; reactions: number;
   sense: Record<MakesSense, number>; buy: Record<BuyMode, number>; same: Record<SameDecider, number>;
   /** por oferta da combinação: o que os clientes disseram sobre mantê-la no pacote e quem decide a compra dela */
   offers: Record<string, OfferStat>;
   nameVotes: Record<string, number>; ownNames: string[]; buyers: string[]; barriers: string[]; missing: string[];
+  /** modelo comercial: quantos citaram cada forma de contratar e cada origem do orçamento, e o que disseram do "depende" e do que aceleraria */
+  pricing: Record<PricingModel, number>; budget: Record<BudgetSource, number>; dependsOn: string[]; accelerators: string[];
 }
 
 export interface OfferStat { fazSentido: number; tirar: number; naoSei: number; deciders: string[]; notes: string[] }
@@ -224,6 +266,10 @@ export function summarizeConcepts(conceptIds: readonly string[], reactions: read
       buyers: mine.map((r) => filled(r.buyer)).filter(Boolean),
       barriers: mine.map((r) => filled(r.barrier)).filter(Boolean),
       missing: mine.map((r) => filled(r.missing)).filter(Boolean),
+      pricing: Object.fromEntries(PRICING_MODELS.map((k) => [k, mine.filter((r) => r.pricingModels.includes(k)).length])) as Record<PricingModel, number>,
+      budget: Object.fromEntries(BUDGET_SOURCES.map((k) => [k, mine.filter((r) => r.budgetSources.includes(k)).length])) as Record<BudgetSource, number>,
+      dependsOn: mine.map((r) => filled(r.dependsOn)).filter(Boolean),
+      accelerators: mine.map((r) => filled(r.accelerator)).filter(Boolean),
     };
   });
 }
@@ -325,6 +371,21 @@ export function orderConceptsForSurvey<T extends { id: string; cardId: string | 
   return [...concepts]
     .map((c) => ({ ...c, suggested: tier(c) === 0 }))
     .sort((a, b) => tier(a) - tier(b) || (tier(a) === 0 ? pickRank(a) - pickRank(b) || a.sort - b.sort : at.get(a.id)! - at.get(b.id)!));
+}
+
+/**
+ * A pesquisa monta o mesmo roteiro enxuto da entrevista: o painel de quem responde é "acontece" (os que mais pesam primeiro,
+ * depois os demais na ordem dos cartões), "não acontece" e "não sei"; o que ainda não foi respondido fica de fora.
+ */
+export function surveyBoardFrom(cardIds: readonly string[], positions: Readonly<Record<string, Position>>, picks: readonly string[]): Board {
+  const board = emptyBoard();
+  const happens = cardIds.filter((id) => positions[id] === "acontece");
+  const ranked = picks.filter((id, i) => positions[id] === "acontece" && picks.indexOf(id) === i);
+  board.acontece = [...ranked, ...happens.filter((id) => !ranked.includes(id))];
+  board.nao_acontece = cardIds.filter((id) => positions[id] === "nao_acontece");
+  board.nao_sei = cardIds.filter((id) => positions[id] === "nao_sei");
+  board.pending = cardIds.filter((id) => !positions[id]);
+  return board;
 }
 
 export interface ProfileGroup { key: string; interviewIds: string[]; cards: CardStat[] }

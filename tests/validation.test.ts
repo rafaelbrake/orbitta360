@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CONVERSATION_COMBOS, COVERAGE_TARGET, GOAL, TOP, defaultSurveyOptions, groupByProfile, optionLines, offerDetailOpen, orderConceptsForSurvey, planConversationConcepts, surveyAnswers, surveyStateFrom, topCards, UFS, boardToAnswers, buildBoard, emptyBoard, moveCard, orderConcepts, painBand, progressOf, seededOrder, shiftCard, summarizeCards, summarizeConcepts, columnOf, clip, type AnswerRow,
+  CONVERSATION_COMBOS, COVERAGE_TARGET, PRICING_MODELS, answerLabel, pickKnown, surveyBoardFrom, GOAL, TOP, defaultSurveyOptions, groupByProfile, optionLines, offerDetailOpen, orderConceptsForSurvey, planConversationConcepts, surveyAnswers, surveyStateFrom, topCards, UFS, boardToAnswers, buildBoard, emptyBoard, moveCard, orderConcepts, painBand, progressOf, seededOrder, shiftCard, summarizeCards, summarizeConcepts, columnOf, clip, type AnswerRow,
 } from "../src/lib/validation";
 import { buildReport } from "../src/lib/validation-report";
 
@@ -152,7 +152,7 @@ describe("resultados", () => {
   });
 
   it("resume as reações: faz sentido, como compraria, votos de nome e as palavras do cliente", () => {
-    const r = (o: Partial<Parameters<typeof summarizeConcepts>[1][number]>) => ({ interviewId: "i1", conceptId: "k", makesSense: null, buyMode: null, sameDecider: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "", ...o });
+    const r = (o: Partial<Parameters<typeof summarizeConcepts>[1][number]>) => ({ interviewId: "i1", conceptId: "k", makesSense: null, buyMode: null, sameDecider: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "", pricingModels: [], budgetSources: [], dependsOn: "", accelerator: "", ...o });
     const [s] = summarizeConcepts(["k"], [
       r({ makesSense: "sim", buyMode: "partes", preferredName: "B", buyer: "TI e Qualidade" }),
       r({ interviewId: "i2", makesSense: "em_parte", buyMode: "junto", preferredName: "B", ownName: "Paciente certo", barrier: "verba" }),
@@ -162,7 +162,7 @@ describe("resultados", () => {
   });
 
   it("por oferta da combinação: mantém, tiraria, não sei, e quem decide; e se a decisão é da mesma pessoa", () => {
-    const r = (interviewId: string, sameDecider: "mesma" | "diferentes" | null) => ({ interviewId, conceptId: "k", makesSense: null, buyMode: null, sameDecider, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "" });
+    const r = (interviewId: string, sameDecider: "mesma" | "diferentes" | null) => ({ interviewId, conceptId: "k", makesSense: null, buyMode: null, sameDecider, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "", pricingModels: [], budgetSources: [], dependsOn: "", accelerator: "" });
     const o = (interviewId: string, offerId: string, verdict: "faz_sentido" | "tirar" | "nao_sei" | null, decider = "", note = "") => ({ interviewId, conceptId: "k", offerId, verdict, decider, note });
     const [s] = summarizeConcepts(["k"], [r("i1", "diferentes"), r("i2", "diferentes"), r("i3", "mesma"), r("i9", "mesma")], new Set(["i1", "i2", "i3"]), [
       o("i1", "etiquetas", "faz_sentido", "Suprimentos"), o("i2", "etiquetas", "faz_sentido", "Enfermagem"), o("i3", "etiquetas", "nao_sei"),
@@ -201,7 +201,7 @@ describe("relatório em Markdown", () => {
   const iv = (o: Partial<Parameters<typeof buildReport>[0]["interviews"][number]> = {}) => ({ id: "i1", heldOn: "2026-12-10", role: "Gerente de TI", orgType: "Hospital", orgSize: "", status: "concluida" as const, openNotes: "", quotes: "“fica parado”\nnão sabemos quanto custa", followUp: "Falar com a Qualidade", conductor: "Líder", createdAt: "", source: "entrevista" as const, surveyId: null, region: "", ...o });
   const stats = (n: number) => ({
     cardStats: summarizeCards(["a", "b"], [{ interviewId: "i1", ...ans("a", "acontece", 1, "toda semana") }, { interviewId: "i1", ...ans("b", "nao_acontece") }], new Set(["i1"])).slice(0, n),
-    conceptStats: summarizeConcepts(["k"], [{ interviewId: "i1", conceptId: "k", makesSense: "sim", buyMode: "partes", sameDecider: "diferentes", buyer: "TI", barrier: "", missing: "", preferredName: "B", ownName: "Paciente certo" }], new Set(["i1"]),
+    conceptStats: summarizeConcepts(["k"], [{ interviewId: "i1", conceptId: "k", makesSense: "sim", buyMode: "partes", sameDecider: "diferentes", buyer: "TI", barrier: "", missing: "", preferredName: "B", ownName: "Paciente certo", pricingModels: ["assinatura", "projeto"], budgetSources: ["ti"], dependsOn: "conforme a cobrança, TI ou produção", accelerator: "piloto de 60 dias" }], new Set(["i1"]),
       [{ interviewId: "i1", conceptId: "k", offerId: "o1", verdict: "tirar", decider: "Jurídico", note: "" }, { interviewId: "i1", conceptId: "k", offerId: "o2", verdict: "faz_sentido", decider: "", note: "" }]),
   });
 
@@ -322,5 +322,66 @@ describe("pesquisa por link", () => {
     expect(md).toContain("Grupos com poucas respostas");
     expect(md).toContain("## Dores que não estavam nos cartões");
     expect(md).toContain("Falta de visibilidade dos leitos (Gerente, Hospital)");
+  });
+});
+
+describe("modelo comercial, cartão em branco e pesquisa enxuta", () => {
+  const r = (o: Partial<Parameters<typeof summarizeConcepts>[1][number]>) => ({ interviewId: "i1", conceptId: "k", makesSense: null, buyMode: null, sameDecider: null, buyer: "", barrier: "", missing: "", preferredName: "", ownName: "", pricingModels: [], budgetSources: [], dependsOn: "", accelerator: "", ...o });
+
+  it("conta quem citou cada forma de contratar e cada origem de orçamento, e guarda o “depende” e o que aceleraria", () => {
+    const [s] = summarizeConcepts(["k"], [
+      r({ makesSense: "sim", pricingModels: ["assinatura", "projeto"], budgetSources: ["ti"], dependsOn: "conforme a cobrança, TI ou produção", accelerator: "piloto de 60 dias" }),
+      r({ interviewId: "i2", makesSense: "em_parte", pricingModels: ["assinatura"], budgetSources: ["ti", "negocio"], accelerator: " " }),
+      r({ interviewId: "i9", pricingModels: ["uso"] }), // fora
+    ], new Set(["i1", "i2"]));
+    expect(s.pricing).toMatchObject({ assinatura: 2, projeto: 1, uso: 0 });
+    expect(s.budget).toMatchObject({ ti: 2, negocio: 1, investimento: 0 });
+    expect(s.dependsOn).toEqual(["conforme a cobrança, TI ou produção"]);
+    expect(s.accelerators).toEqual(["piloto de 60 dias"]);
+  });
+
+  it("pickKnown aceita só opções conhecidas, sem repetir e na ordem da lista", () => {
+    expect(pickKnown(PRICING_MODELS, ["projeto", "barato", "assinatura", "projeto"])).toEqual(["assinatura", "projeto"]);
+    expect(pickKnown(PRICING_MODELS, "assinatura")).toEqual([]);
+    expect(pickKnown(PRICING_MODELS, null)).toEqual([]);
+  });
+
+  it("a pesquisa monta o mesmo roteiro curto: dores que mais pesam primeiro, depois as menos vistas, e o resto opcional", () => {
+    const cardIds = ["a", "b", "c", "d", "e"];
+    const positions = { a: "acontece", b: "acontece", c: "nao_acontece", d: "acontece", e: "nao_sei" } as const;
+    const board = surveyBoardFrom(cardIds, positions, ["d"]);
+    expect(board.acontece).toEqual(["d", "a", "b"]); // o que mais pesa primeiro, depois os demais na ordem dos cartões
+    expect(board.nao_acontece).toEqual(["c"]);
+    expect(board.nao_sei).toEqual(["e"]);
+    const concepts = cardIds.map((cardId, i) => ({ id: `k${cardId}`, cardId, sort: i }));
+    const plan = planConversationConcepts(concepts, board, { ka: 5, kb: 0 }, new Set(), 3, 1);
+    expect(plan.main.map((c) => c.id)).toEqual(["kd", "kb", "ka"]); // kd é o único destacado; entre as demais que acontecem, kb tem menos reações que ka
+    expect(plan.extra.map((c) => c.id)).toEqual(["ke", "kc"]); // não sei antes de “não acontece”
+  });
+
+  it("diz em palavras onde o cliente pôs o cartão", () => {
+    expect(answerLabel(undefined)).toBe("Sem posição");
+    expect(answerLabel({ position: "acontece", rank: 2 })).toBe("Acontece · nº 2 no que mais pesa");
+    expect(answerLabel({ position: "nao_acontece", rank: null })).toBe("Não acontece");
+  });
+
+  it("o relatório traz modelo comercial, dores sugeridas e só a contagem das indicações (sem nome)", () => {
+    const cards = [{ id: "a", sort: 1, text: "Paciente errado", roles: "", sources: "", active: true }];
+    const concepts = [{ id: "k", sort: 1, cardId: "a", title: "Paciente Seguro", forWhom: "", problem: "", howPoints: "", changes: "", names: [], active: true, offers: [] }];
+    const iv = { id: "i1", heldOn: "2026-12-10", role: "Gerente de TI", orgType: "Hospital", orgSize: "", status: "concluida" as const, openNotes: "", quotes: "", followUp: "", conductor: "", createdAt: "", source: "entrevista" as const, surveyId: null, region: "" };
+    const md = buildReport({
+      segmentName: "Saúde", generatedOn: "10/12/2026", interviews: [iv], cards, concepts,
+      cardStats: summarizeCards(["a"], [{ interviewId: "i1", cardId: "a", position: "acontece", rank: 1, comment: "" }], new Set(["i1"])),
+      conceptStats: summarizeConcepts(["k"], [r({ makesSense: "sim", pricingModels: ["assinatura"], budgetSources: ["ti", "negocio"], dependsOn: "depende da cobrança", accelerator: "piloto" })], new Set(["i1"])),
+      suggested: [{ text: "Falta de integração com o laboratório", who: "Gerente de TI, Hospital", where: "Acontece · nº 1 no que mais pesa" }],
+      referrals: { pessoas: 2, grupos: 1 },
+    });
+    expect(md).toContain("- Melhor forma de contratar: Assinatura mensal 1");
+    expect(md).toContain("- De onde sairia o orçamento: Orçamento de TI 1 · Da área ou da operação 1");
+    expect(md).toContain("- Depende de: “depende da cobrança”");
+    expect(md).toContain("- O que aceleraria o fechamento: “piloto”");
+    expect(md).toContain("## Dores sugeridas pelos clientes (cartão em branco)");
+    expect(md).toContain("- Falta de integração com o laboratório (Gerente de TI, Hospital; Acontece · nº 1 no que mais pesa)");
+    expect(md).toContain("2 pessoas a ouvir e 1 grupo para a pesquisa por link");
   });
 });
