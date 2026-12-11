@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeAll, describe, expect, it } from "vitest";
+import bands from "../seed/bands.json";
+import criteria from "../seed/criteria.json";
 
 const dir = path.join(__dirname, "../supabase/migrations");
 const U = {
@@ -108,5 +110,21 @@ describe("migration 0025: o head revisa o pitch das ofertas da própria BU", () 
     expect(await as(U.headCYB, "select * from bu_focus_pitches($1)", [its])).toHaveLength(0);
     expect(await as(U.admin, "select * from bu_focus_pitches($1)", [its])).toHaveLength(1);
     expect(await as(U.headITS, "select * from round_priorities")).toHaveLength(0);
+  });
+});
+
+describe("migration 0026: aba Apoio, só com classificação Alta ou Potencial", () => {
+  it("traz o Apoio bem classificado da BU; o fraco, o Foco e as outras BUs ficam de fora", async () => {
+    for (const c of criteria) await db.query("insert into criteria (id,name,question,weight,rubric) values ($1,$2,$3,$4,$5)", [c.id, c.name, c.question, c.weight, JSON.stringify(c.rubric)]);
+    for (const b of bands) await db.query("insert into class_bands (id,code,label,min_score,max_score,direction,sort) values ($1,$2,$3,$4,$5,$6,$7)", [b.id, b.code, b.label, b.min_score, b.max_score, b.direction, b.sort]);
+    const round = await one("select id from meeting_rounds order by position limit 1");
+    const fraca = await one("insert into offers (bu_id, name) values ($1, 'Fraca') returning id", [its]);
+    await db.query("insert into round_priorities (segment_id, offer_id, round_id, level) values ($1, $2, $3, 'apoio')", [seg, fraca, round]);
+    // NOC já está em Apoio; Cloud está em Foco
+    for (const [offer, n] of [[noc, 5], [fraca, 1], [cloud, 5]] as const)
+      await db.query("insert into evaluations (offer_id, segment_id, n1, n2, n3, n4, n5) values ($1, $2, $3, $3, $3, $3, $3)", [offer, seg, n]);
+
+    expect(await as(U.headITS, "select * from bu_support_pitches($1)", [its])).toEqual([{ segment_id: seg, offer_id: noc, segment_final: false }]);
+    expect(await as(U.headCYB, "select * from bu_support_pitches($1)", [its])).toHaveLength(0);
   });
 });

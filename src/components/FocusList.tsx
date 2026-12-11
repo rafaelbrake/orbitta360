@@ -14,14 +14,14 @@ function nextStep(p: FocusPitch): string {
   return status === "pronto" ? "" : (p.score.improvements[0] ?? "");
 }
 
-export function FocusList({ code, pitches }: { code: string; pitches: FocusPitch[] }) {
+export function FocusList({ code, pitches, listName = "Foco" }: { code: string; pitches: FocusPitch[]; listName?: "Foco" | "Apoio" }) {
   const done = pitches.filter((p) => focusStatus(p) === "pronto").length;
   const changed = pitches.filter((p) => focusStatus(p) === "alterado").length;
   const todo = pitches.length - done - changed;
   return (
     <div className="space-y-3">
       <p className="text-sm text-(--ink-2)">
-        <strong>{pitches.length}</strong> {pitches.length === 1 ? "pitch" : "pitches"} em Foco · <strong>{todo}</strong> a revisar · <strong>{changed}</strong> já {changed === 1 ? "alterado" : "alterados"} · <strong>{done}</strong> {done === 1 ? "pronto" : "prontos"}
+        <strong>{pitches.length}</strong> {pitches.length === 1 ? "pitch" : "pitches"} em {listName} · <strong>{todo}</strong> a revisar · <strong>{changed}</strong> já {changed === 1 ? "alterado" : "alterados"} · <strong>{done}</strong> {done === 1 ? "pronto" : "prontos"}
       </p>
       <ul className="space-y-2">
         {pitches.map((p) => {

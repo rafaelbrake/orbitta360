@@ -3,7 +3,7 @@ import { effectivePitch, type PitchData } from "@/lib/book";
 import { scoreBand, scoreTotal, type PitchScore } from "@/lib/pitch-score";
 import { toPitchScore, type PitchScoreRow } from "@/lib/pitch-score-hash";
 
-/** Um pitch Foco da BU: o texto que o vendedor vê naquele segmento e a nota dele. */
+/** Um pitch da BU (Foco ou Apoio): o texto que o vendedor vê naquele segmento e a nota dele. */
 export interface FocusPitch {
   segmentId: string; offerId: string; offerName: string; segmentName: string;
   /** versão do segmento (`segment_pitches`), se existir */
@@ -40,8 +40,12 @@ export function sortFocus(list: FocusPitch[]): FocusPitch[] {
     order.indexOf(focusStatus(a)) - order.indexOf(focusStatus(b)) || total(a) - total(b) || a.offerName.localeCompare(b.offerName, "pt-BR") || a.segmentName.localeCompare(b.segmentName, "pt-BR"));
 }
 
-export async function loadBuFocus(supabase: SupabaseClient, buId: string, segments: { id: string; name: string }[]): Promise<{ pitches: FocusPitch[]; error: boolean }> {
-  const focus = await supabase.rpc("bu_focus_pitches", { p_bu: buId });
+/** Foco: o que foi priorizado nas rodadas. Apoio: só o que também tem classificação Alta ou Potencial. */
+export type PitchList = "foco" | "apoio";
+const LIST_RPC: Record<PitchList, string> = { foco: "bu_focus_pitches", apoio: "bu_support_pitches" };
+
+export async function loadBuFocus(supabase: SupabaseClient, buId: string, segments: { id: string; name: string }[], list: PitchList = "foco"): Promise<{ pitches: FocusPitch[]; error: boolean }> {
+  const focus = await supabase.rpc(LIST_RPC[list], { p_bu: buId });
   if (focus.error) return { pitches: [], error: true };
   const pairs = (focus.data ?? []) as { segment_id: string; offer_id: string; segment_final: boolean }[];
   if (!pairs.length) return { pitches: [], error: false };
