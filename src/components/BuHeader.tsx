@@ -1,4 +1,6 @@
+import Link from "next/link";
 import { BuStepper } from "@/components/BuStepper";
+import { Icon } from "@/components/Icon";
 import { PageHeader, StatusBadge } from "@/components/ui";
 import { STATUS_LABEL, fmtDate, statusOf, type BuSummary } from "@/lib/data";
 import { waveScope, type Wave } from "@/lib/waves";
@@ -15,6 +17,7 @@ export function BuHeader({ bu, current, summary, stage, lock, submission, waves 
       <PageHeader
         title={<>{bu.code} <span className="font-normal text-(--ink-3)">·</span> {bu.name}</>}
         subtitle={entregas ? `Entregas: ${entregas}` : undefined}
+        actions={<Link href={`/bu/${bu.code}/foco`} className="btn btn-primary"><Icon name="edit" size={18} />Revisar pitches Foco</Link>}
       >
         <StatusBadge status={st} label={STATUS_LABEL[st]} />
       </PageHeader>

@@ -3,24 +3,13 @@ import { resetLeaderPitch } from "@/app/actions/segment";
 import { ConfirmSubmit } from "@/components/ConfirmSubmit";
 import { Flash } from "@/components/Flash";
 import { LeaderPitchForm } from "@/components/LeaderPitchForm";
-import type { PitchValues } from "@/components/PitchForm";
 import { Notice } from "@/components/ui";
 import type { PitchData } from "@/lib/book";
 import { hasPitchContent } from "@/lib/book";
+import { toPitchValues } from "@/lib/pitch-values";
 import { requireSegmentAccess } from "@/lib/segment-data";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
-
-const toValues = (p: PitchData | null, offer: { description: string | null; revenue_model: string | null; ticket_medio: number | null }): PitchValues => ({
-  descricao: p ? (p.descricao ?? "") : (offer.description ?? ""),
-  dores: p?.dores ?? "", proposta_valor: p?.proposta_valor ?? "", pitch_abertura: p?.pitch_abertura ?? "",
-  pergunta_1: p?.pergunta_1 ?? "", pergunta_2: p?.pergunta_2 ?? "", pergunta_3: p?.pergunta_3 ?? "",
-  cases: p?.cases ?? [],
-  perfil_cliente: p?.perfil_cliente ?? "", persona_decisora: p?.persona_decisora ?? "", persona_influenciadora: p?.persona_influenciadora ?? "",
-  funcionarios_min: p?.funcionarios_min != null ? String(p.funcionarios_min) : "", funcionarios_max: p?.funcionarios_max != null ? String(p.funcionarios_max) : "",
-  modelo_receita: p ? (p.modelo_receita ?? "") : (offer.revenue_model ?? ""),
-  ticket_medio: p ? (p.ticket_medio != null ? String(Number(p.ticket_medio)) : "") : (offer.ticket_medio != null ? String(offer.ticket_medio) : ""),
-});
 
 /** Pitch de uma oferta para o book do segmento. Abre com o texto do líder, se houver, ou com o do head. */
 export default async function LeaderPitchPage({ params, searchParams }: { params: Promise<{ id: string; offerId: string }>; searchParams: SP }) {
@@ -66,7 +55,7 @@ export default async function LeaderPitchPage({ params, searchParams }: { params
   return (
     <LeaderPitchForm
       segmentId={id} offerId={offer.id} offerName={offer.name} segmentName={segment.name} classLabel={classLabel}
-      initial={toValues(leader ?? head, offer)} readOnly={!canEdit} backHref={`/segmento/${id}`} banner={banner}
+      initial={toPitchValues(leader ?? head, offer)} readOnly={!canEdit} backHref={`/segmento/${id}`} banner={banner}
     />
   );
 }
