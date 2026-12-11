@@ -22,14 +22,14 @@ export interface PitchValues {
 
 const REQUIRED_KEYS = new Set<string>(REQUIRED_PITCH.map(([k]) => k));
 
-export function PitchForm({ offerId, segmentId, offerName, segmentName, classLabel, initial, prefilled, readOnly, backHref, mode = "head", save, backLabel = "Voltar à matriz", banner }: {
+export function PitchForm({ offerId, segmentId, offerName, segmentName, classLabel, initial, prefilled, readOnly, backHref, mode = "head", save, backLabel = "Voltar à matriz", banner, readOnlyText }: {
   offerId: string; segmentId: string; offerName: string; segmentName: string; classLabel: string | null;
   initial: PitchValues; prefilled: boolean; readOnly: boolean; backHref: string;
   /** "lider": versão do segmento usada no book (sem os campos obrigatórios do head). */
   mode?: "head" | "lider";
   /** como salvar; o padrão grava o pitch do head */
   save?: (values: PitchValues) => Promise<SaveResult>;
-  backLabel?: string; banner?: React.ReactNode;
+  backLabel?: string; banner?: React.ReactNode; readOnlyText?: string;
 }) {
   const lider = mode === "lider";
   const [v, setV] = useState<PitchValues>(initial);
@@ -70,7 +70,7 @@ export function PitchForm({ offerId, segmentId, offerName, segmentName, classLab
         </span>}
         <SaveIndicator status={status} onRetry={() => void saveNow()} />
       </div>
-      {readOnly && <Notice tone="warn">{lider ? "Somente leitura: a versão final do segmento está travada." : "Somente leitura: período fechado ou envio concluído."}</Notice>}
+      {readOnly && <Notice tone="warn">{readOnlyText ?? (lider ? "Somente leitura: a versão final do segmento está travada." : "Somente leitura: período fechado ou envio concluído.")}</Notice>}
       {banner}
       {!lider && (
         <p className="text-sm text-(--ink-2)">

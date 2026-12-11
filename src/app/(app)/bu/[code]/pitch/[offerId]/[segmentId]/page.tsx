@@ -1,5 +1,7 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PitchForm, type PitchValues } from "@/components/PitchForm";
+import { Notice } from "@/components/ui";
 import { loadEvaluations, loadOffers, requireBuAccess, requireStageReady } from "@/lib/data";
 import { isScorable } from "@/lib/offers";
 import type { Pitch } from "@/lib/types";
@@ -15,7 +17,10 @@ export default async function PitchPage({ params }: { params: Promise<{ code: st
   const segment = config.activeSegments.find((s) => s.id === segmentId);
   if (!offer || !segment) notFound();
   const evaluation = evals.find((e) => e.offer_id === offer.id && e.segment_id === segment.id);
-  const { data } = await supabase.from("pitches").select("*").eq("offer_id", offer.id).eq("segment_id", segment.id).maybeSingle<Pitch>();
+  const [{ data }, segmentVersion] = await Promise.all([
+    supabase.from("pitches").select("*").eq("offer_id", offer.id).eq("segment_id", segment.id).maybeSingle<Pitch>(),
+    supabase.from("segment_pitches").select("offer_id").eq("offer_id", offer.id).eq("segment_id", segment.id).maybeSingle(),
+  ]);
 
   // Ficha nova: descrição, modelo e ticket já vêm da oferta (o head ajusta o que precisar).
   const initial: PitchValues = {
@@ -43,6 +48,11 @@ export default async function PitchPage({ params }: { params: Promise<{ code: st
       prefilled={!data && !!offer.description}
       readOnly={!editable}
       backHref={`/bu/${bu.code}`}
+      banner={segmentVersion.data ? (
+        <Notice tone="warn">
+          O vendedor está vendo outro texto: a versão do segmento. Para mudar o que ele vê, use <Link href={`/bu/${bu.code}/foco`} className="font-semibold underline">Pitches Foco</Link>.
+        </Notice>
+      ) : undefined}
     />
   );
 }
