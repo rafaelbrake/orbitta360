@@ -1,6 +1,7 @@
 import { AppShell, type NavGroup } from "@/components/AppShell";
 import { DIRECTORS_ENABLED } from "@/lib/features";
 import { loadSegmentLeaders } from "@/lib/data";
+import { focusNavItems } from "@/lib/nav";
 import { requireProfile } from "@/lib/session";
 import { signOut } from "@/app/actions/auth";
 
@@ -18,6 +19,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       .map((s) => ({ href: `/segmento/${s.id}`, label: `Meu segmento · ${s.name}`, icon: "target" as const }));
     // quem lidera segmento cuida do material das entrevistas de validação dele
     if (ledItems.length) ledItems.push({ href: "/admin/combinacoes", label: "Combinações", icon: "compare_arrows" }, { href: "/admin/cartoes", label: "Cartões de dor", icon: "assignment" });
+  }
+
+  // Head de BU: atalho para revisar os pitches Foco das suas BUs
+  let focusItems: ReturnType<typeof focusNavItems> = [];
+  if (profile.role === "head") {
+    const { data: links } = await supabase.from("user_bus").select("bu_id").eq("user_id", profile.id);
+    const ids = (links ?? []).map((l) => l.bu_id as string);
+    if (ids.length) {
+      const { data: mine } = await supabase.from("bus").select("code").in("id", ids).eq("active", true).order("sort");
+      focusItems = focusNavItems((mine ?? []).map((b) => b.code as string));
+    }
   }
 
   const groups: NavGroup[] =
@@ -50,7 +62,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           },
         ]
       : profile.role === "head"
-        ? [{ items: [{ href: "/bu", label: "Minhas BUs", icon: "inventory_2" }, ...ledItems] }]
+        ? [{ items: [{ href: "/bu", label: "Minhas BUs", icon: "inventory_2" }, ...focusItems, ...ledItems] }]
         : !DIRECTORS_ENABLED
           ? [] // área dos diretores oculta por enquanto (ver src/lib/features.ts)
           : [
