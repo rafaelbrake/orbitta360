@@ -6,15 +6,10 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { FlashFromUrl } from "@/components/Flash";
 import { Icon, type IconName } from "@/components/Icon";
 import { Logo } from "@/components/Logo";
+import { activeHref } from "@/lib/nav";
 
 export interface NavItem { href: string; label: string; icon: IconName; /** prefixo que marca o item como ativo */ match?: string; exact?: boolean }
 export interface NavGroup { title?: string; items: NavItem[] }
-
-const isActive = (pathname: string, item: NavItem) => {
-  if (item.exact) return pathname === item.href;
-  const prefix = item.match ?? item.href;
-  return pathname === prefix || pathname.startsWith(prefix + "/");
-};
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -31,6 +26,7 @@ export function AppShell({ groups, user, signOut, children }: {
   const [drawerFor, setDrawerFor] = useState<string | null>(null); // guarda o pathname em que a gaveta abriu
   const drawerOpen = drawerFor === pathname; // navegar fecha a gaveta sozinho
   const drawerRef = useRef<HTMLDivElement>(null);
+  const current = activeHref(pathname, groups.flatMap((g) => g.items));
 
   // Preferência de menu recolhido (só por usuário/navegador; falha de storage não impede o uso).
   useEffect(() => {
@@ -61,7 +57,7 @@ export function AppShell({ groups, user, signOut, children }: {
           {g.title && compact && i > 0 && <div className="mx-3 mb-2 border-t border-white/15" />}
           <ul className="space-y-1">
             {g.items.map((it) => {
-              const active = isActive(pathname, it);
+              const active = it.href === current;
               return (
                 <li key={it.href}>
                   <Link
