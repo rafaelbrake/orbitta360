@@ -3,16 +3,18 @@ import { LeaderPitchForm } from "@/components/LeaderPitchForm";
 import { PitchScorePanel } from "@/components/PitchScorePanel";
 import { Notice } from "@/components/ui";
 import { effectivePitch } from "@/lib/book";
-import { loadBuFocus } from "@/lib/bu-focus";
+import { loadBuFocus, type FocusPitch } from "@/lib/bu-focus";
 import { loadOffers, requireBuAccess } from "@/lib/data";
 import { toPitchValues } from "@/lib/pitch-values";
 
-/** Revisão de um pitch Foco pelo head: edita a versão do segmento (a do book), com a nota ao lado. */
+/** Revisão de um pitch (Foco ou Apoio) pelo head: edita a versão do segmento (a do book), com a nota ao lado. */
 export default async function FocusPitchPage({ params }: { params: Promise<{ code: string; offerId: string; segmentId: string }> }) {
   const { code, offerId, segmentId } = await params;
   const { supabase, profile, bu, config } = await requireBuAccess(code);
-  const [{ pitches }, offers] = await Promise.all([loadBuFocus(supabase, bu.id, config.segments), loadOffers(supabase, bu.id)]);
-  const pitch = pitches.find((p) => p.offerId === offerId && p.segmentId === segmentId);
+  const [foco, apoio, offers] = await Promise.all([loadBuFocus(supabase, bu.id, config.segments, "foco"), loadBuFocus(supabase, bu.id, config.segments, "apoio"), loadOffers(supabase, bu.id)]);
+  const same = (p: FocusPitch) => p.offerId === offerId && p.segmentId === segmentId;
+  const inFocus = foco.pitches.find(same);
+  const pitch = inFocus ?? apoio.pitches.find(same);
   const offer = offers.find((o) => o.id === offerId);
   if (!pitch || !offer) notFound();
   const closed = profile.role === "head" && !config.settings.period_open;
@@ -33,7 +35,7 @@ export default async function FocusPitchPage({ params }: { params: Promise<{ cod
       segmentId={pitch.segmentId} offerId={offer.id} offerName={offer.name} segmentName={pitch.segmentName} classLabel={null}
       initial={toPitchValues(current, offer)} readOnly={pitch.final || closed}
       readOnlyText={pitch.final ? "Somente leitura: a versão final do segmento está travada." : "Somente leitura: o período de preenchimento está fechado."}
-      backHref={`/bu/${bu.code}/foco`} backLabel="Voltar aos pitches Foco" banner={banner}
+      backHref={inFocus ? `/bu/${bu.code}/foco` : `/bu/${bu.code}/foco?aba=apoio`} backLabel={inFocus ? "Voltar aos pitches Foco" : "Voltar aos pitches de Apoio"} banner={banner}
     />
   );
 }
