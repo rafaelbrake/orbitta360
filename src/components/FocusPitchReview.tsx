@@ -70,7 +70,7 @@ export function FocusPitchReview({ notice, currentPitch, initialScore, canReeval
             {notice}
             <div className="flex flex-wrap items-center gap-3">
               <button type="button" className="btn btn-sm" onClick={async () => { await saveNow(); window.location.assign(exportHref); }}>
-                <Icon name="download" size={16} />Exportar este pitch (Excel)
+                <Icon name="download" size={16} />Exportar este pitch (PDF)
               </button>
             </div>
             <PitchScorePanel score={score} reevaluation={reevaluation} />

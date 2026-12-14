@@ -34,7 +34,7 @@ export default async function FocusPitchPage({ params }: { params: Promise<{ cod
       readOnlyText={pitch.final ? "Somente leitura: a versão final do segmento está travada." : "Somente leitura: o período de preenchimento está fechado."}
       backHref={inFocus ? `/bu/${bu.code}/foco` : `/bu/${bu.code}/foco?aba=apoio`} backLabel={inFocus ? "Voltar aos pitches Foco" : "Voltar aos pitches de Apoio"}
       notice={notice} currentPitch={current} initialScore={pitch.score} canReevaluate={PITCH_EVALUATOR_ENABLED}
-      exportHref={`/bu/${bu.code}/foco/export?oferta=${offer.id}&segmento=${pitch.segmentId}`}
+      exportHref={`/imprimir/pitches/${bu.code}?oferta=${offer.id}&segmento=${pitch.segmentId}`}
     />
   );
 }

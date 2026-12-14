@@ -73,3 +73,14 @@ export async function loadBuFocus(supabase: SupabaseClient, buId: string, segmen
   });
   return { pitches: sortFocus(pitches), error: !!(offersR.error || segR.error) };
 }
+
+/** O que vai para o PDF: um pitch (oferta e segmento, de qualquer lista) ou a lista da aba inteira. */
+export function selectPrintPitches(foco: FocusPitch[], apoio: FocusPitch[], q: { aba?: string; oferta?: string; segmento?: string }): { list: "Foco" | "Apoio"; single: boolean; pitches: FocusPitch[] } {
+  if (q.oferta || q.segmento) {
+    const same = (p: FocusPitch) => p.offerId === q.oferta && p.segmentId === q.segmento;
+    const inFocus = foco.find(same);
+    const found = inFocus ?? apoio.find(same);
+    return { list: inFocus || !found ? "Foco" : "Apoio", single: true, pitches: found ? [found] : [] };
+  }
+  return q.aba === "apoio" ? { list: "Apoio", single: false, pitches: apoio } : { list: "Foco", single: false, pitches: foco };
+}

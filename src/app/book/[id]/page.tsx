@@ -2,66 +2,18 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Icon } from "@/components/Icon";
 import { Logo } from "@/components/Logo";
+import { PitchBody, PrintText as Text } from "@/components/PitchPrintBody";
 import { PrintButton } from "@/components/PrintButton";
-import { buildBook, clip, type BookOffer, type OfferInfo, type PitchData } from "@/lib/book";
+import { buildBook, clip, type OfferInfo, type PitchData } from "@/lib/book";
 import { loadRanking } from "@/lib/consolidated";
 import { fmtDate } from "@/lib/data";
 import { DIRECTORS_ENABLED } from "@/lib/features";
-import { fmtTicket } from "@/lib/offers";
-import { employeesLabel } from "@/lib/pitch";
 import { isViewFilled } from "@/lib/regional";
 import { LEVEL_LABEL, type Level } from "@/lib/segment";
 import { requireSegmentAccess } from "@/lib/segment-data";
 import { homeFor, requireProfile } from "@/lib/session";
 
 type Row = Record<string, unknown>;
-
-function Block({ title, children }: { title: string; children: React.ReactNode }) {
-  if (!children) return null;
-  return <section className="break-inside-avoid"><h3 className="mb-1 text-[11px] font-bold uppercase tracking-wider text-(--brand-800)">{title}</h3><div className="text-[13px] leading-relaxed">{children}</div></section>;
-}
-const Text = ({ v }: { v: string | null | undefined }) => ((v ?? "").trim() ? <p className="whitespace-pre-wrap">{v}</p> : null);
-
-function PitchBody({ o }: { o: BookOffer }) {
-  const p = o.pitch;
-  if (!p) return <p className="rounded-lg border border-dashed border-(--line-strong) p-4 text-sm text-(--ink-3)">O pitch desta oferta ainda não foi escrito.</p>;
-  const questions = [p.pergunta_1, p.pergunta_2, p.pergunta_3].filter((q) => (q ?? "").trim());
-  const people = [["Perfil de cliente", p.perfil_cliente], ["Decisor", p.persona_decisora], ["Influenciador", p.persona_influenciadora]].filter(([, v]) => (v ?? "").trim());
-  const size = employeesLabel(p.funcionarios_min, p.funcionarios_max);
-  const model = p.modelo_receita ?? o.info?.revenue_model ?? null;
-  const ticket = p.ticket_medio ?? o.info?.ticket_medio ?? null;
-  return (
-    <div className="grid gap-4">
-      <Block title="Dores do cliente"><Text v={p.dores} /></Block>
-      <Block title="Proposta de valor"><Text v={p.proposta_valor} /></Block>
-      <Block title="Como abrir a conversa"><Text v={p.pitch_abertura} /></Block>
-      {questions.length > 0 && <Block title="Perguntas de descoberta"><ol className="ml-4 list-decimal space-y-1">{questions.map((q, i) => <li key={i}>{q}</li>)}</ol></Block>}
-      {(p.cases ?? []).length > 0 && (
-        <Block title="Cases de sucesso">
-          <div className="space-y-2">
-            {(p.cases ?? []).map((c, i) => (
-              <div key={i} className="break-inside-avoid rounded-lg border border-(--line) bg-(--brand-50) p-3">
-                {c.cliente && <div className="font-semibold">{c.cliente}</div>}
-                {c.desafio && <p><b>Desafio:</b> {c.desafio}</p>}
-                {c.solucao && <p><b>Solução:</b> {c.solucao}</p>}
-                {c.resultado && <p><b>Resultado:</b> {c.resultado}</p>}
-              </div>
-            ))}
-          </div>
-        </Block>
-      )}
-      {(people.length > 0 || size !== "—") && (
-        <Block title="Para quem vender">
-          <ul className="space-y-0.5">
-            {people.map(([k, v]) => <li key={k as string}><b>{k}:</b> {v}</li>)}
-            {size !== "—" && <li><b>Porte (funcionários):</b> {size}</li>}
-          </ul>
-        </Block>
-      )}
-      {(model || ticket != null) && <Block title="Modelo e ticket"><p>{[model, ticket != null ? fmtTicket(Number(ticket), model) : null].filter(Boolean).join(" · ")}</p></Block>}
-    </div>
-  );
-}
 
 /** Book de vendas do segmento, em página de impressão (A4): "Imprimir / Salvar como PDF". */
 export default async function BookPage({ params }: { params: Promise<{ id: string }> }) {
@@ -158,7 +110,7 @@ export default async function BookPage({ params }: { params: Promise<{ id: strin
           <h2 className="mb-2 text-3xl">{o.name}</h2>
           {(o.pitch?.descricao ?? o.info?.description ?? "").trim() && <p className="mb-4 text-[15px] leading-relaxed text-(--ink-2)">{o.pitch?.descricao ?? o.info?.description}</p>}
           {o.note && <p className="mb-4 rounded-lg bg-(--accent-100) px-3 py-2 text-[13px] text-(--accent-800)"><b>Por que é Foco:</b> {o.note}</p>}
-          <PitchBody o={o} />
+          <PitchBody pitch={o.pitch} revenueModel={o.info?.revenue_model ?? null} ticket={o.info?.ticket_medio ?? null} />
         </article>
       ))}
 
