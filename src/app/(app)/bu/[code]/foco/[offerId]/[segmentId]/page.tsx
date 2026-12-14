@@ -20,10 +20,13 @@ export default async function FocusPitchPage({ params }: { params: Promise<{ cod
   const closed = profile.role === "head" && !config.settings.period_open;
   const current = effectivePitch(pitch.buVersion, pitch.segmentVersion).pitch;
 
+  const classLabel = config.bands.find((b) => b.code === pitch.offerClass)?.label ?? null;
+
   const notice = (
     <Notice tone="info" icon="edit">
       Este é o texto que o vendedor vê em <strong>{pitch.segmentName}</strong>. A alteração é salva sozinha e vale na hora.
       {!pitch.segmentVersion && pitch.buVersion ? " O texto original da BU fica guardado." : ""}
+      {pitch.offerScore != null && <span className="mt-1 block">Nota da oferta neste segmento: <strong>{pitch.offerScore}</strong>{classLabel ? ` (${classLabel})` : ""}.</span>}
     </Notice>
   );
 

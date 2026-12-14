@@ -9,7 +9,7 @@ const score = (level: 0 | 1 | 2 | 3, extra: Partial<PitchScore> = {}): PitchScor
   reasons: {}, alerts: [], improvements: [], evaluator: "Claude", evaluatedAt: "2026-11-25", stale: false, ...extra,
 });
 const item = (offerName: string, extra: Partial<FocusPitch>): FocusPitch => ({
-  segmentId: "s", offerId: offerName, offerName, segmentName: "Saúde", segmentVersion: text, buVersion: null, score: null, final: false, ...extra,
+  segmentId: "s", offerId: offerName, offerName, segmentName: "Saúde", segmentVersion: text, buVersion: null, score: null, offerScore: null, offerClass: null, final: false, ...extra,
 });
 
 describe("pitches Foco da BU", () => {
@@ -26,11 +26,13 @@ describe("pitches Foco da BU", () => {
     expect(focusStatus(item("g", { segmentVersion: null, buVersion: text, score: score(3) }))).toBe("pronto");
   });
 
-  it("a maior nota vem primeiro; sem nota depois; o que está pronto por último", () => {
+  it("vale a nota da oferta; no empate, o pior pitch; o que está pronto vai para o fim", () => {
     const list = [
-      item("pronto", { score: score(3) }), item("baixa", { score: score(1) }), item("sem pitch", { segmentVersion: null }), item("sem nota", {}),
-      item("media", { score: score(2, { stale: true }) }), item("com alerta", { score: score(3, { alerts: [{ tipo: "numero", texto: "x" }] }) }),
+      item("pronto de oferta 95", { offerScore: 95, score: score(3) }), item("oferta sem nota", { score: score(1) }),
+      item("80 pitch médio", { offerScore: 80, score: score(2) }), item("80 pitch ruim", { offerScore: 80, score: score(1) }),
+      item("80 sem nota", { offerScore: 80 }), item("80 sem pitch", { offerScore: 80, segmentVersion: null }),
+      item("90 pitch bom", { offerScore: 90, score: score(3, { alerts: [{ tipo: "numero", texto: "x" }] }) }),
     ];
-    expect(sortFocus(list).map((p) => p.offerName)).toEqual(["com alerta", "media", "baixa", "sem pitch", "sem nota", "pronto"]);
+    expect(sortFocus(list).map((p) => p.offerName)).toEqual(["90 pitch bom", "80 sem pitch", "80 sem nota", "80 pitch ruim", "80 pitch médio", "oferta sem nota", "pronto de oferta 95"]);
   });
 });

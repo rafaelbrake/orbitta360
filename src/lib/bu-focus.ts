@@ -11,6 +11,9 @@ export interface FocusPitch {
   /** texto escrito pela BU (`pitches`) */
   buVersion: PitchData | null;
   score: PitchScore | null;
+  /** nota (0–100) e classe da avaliação da oferta neste segmento */
+  offerScore: number | null;
+  offerClass: string | null;
   /** a consolidação do segmento está travada */
   final: boolean;
 }
@@ -32,13 +35,16 @@ export function focusStatus(p: Pick<FocusPitch, "segmentVersion" | "buVersion" |
   return scoreBand(scoreTotal(p.score.levels), p.score.alerts);
 }
 
-/** Ordem de revisão: da maior para a menor nota. Sem nota (ou sem pitch) vem depois; o que já está pronto, por último. */
+/**
+ * Ordem de revisão: primeiro a oferta com a maior nota; no empate, o pior pitch (sem pitch, sem nota e depois a menor nota).
+ * O que já está pronto vai para o fim.
+ */
 export function sortFocus(list: FocusPitch[]): FocusPitch[] {
-  const order = Object.keys(FOCUS_STATUS) as FocusStatus[];
-  const total = (p: FocusPitch) => (p.score ? scoreTotal(p.score.levels) : 0);
-  const group = (p: FocusPitch) => (focusStatus(p) === "pronto" ? 2 : p.score ? 0 : 1);
+  const done = (p: FocusPitch) => (focusStatus(p) === "pronto" ? 1 : 0);
+  const offer = (p: FocusPitch) => p.offerScore ?? -1;
+  const pitch = (p: FocusPitch) => (focusStatus(p) === "sem" ? -2 : p.score ? scoreTotal(p.score.levels) : -1);
   return [...list].sort((a, b) =>
-    group(a) - group(b) || total(b) - total(a) || order.indexOf(focusStatus(a)) - order.indexOf(focusStatus(b)) || a.offerName.localeCompare(b.offerName, "pt-BR") || a.segmentName.localeCompare(b.segmentName, "pt-BR"));
+    done(a) - done(b) || offer(b) - offer(a) || pitch(a) - pitch(b) || a.offerName.localeCompare(b.offerName, "pt-BR") || a.segmentName.localeCompare(b.segmentName, "pt-BR"));
 }
 
 /** Foco: o que foi priorizado nas rodadas. Apoio: só o que também tem classificação Alta ou Potencial. */
@@ -51,15 +57,17 @@ export async function loadBuFocus(supabase: SupabaseClient, buId: string, segmen
   const pairs = (focus.data ?? []) as { segment_id: string; offer_id: string; segment_final: boolean }[];
   if (!pairs.length) return { pitches: [], error: false };
   const ids = [...new Set(pairs.map((p) => p.offer_id))];
-  const [offersR, buR, segR, scoreR] = await Promise.all([
+  const [offersR, buR, segR, scoreR, evalR] = await Promise.all([
     supabase.from("offers").select("id,name").in("id", ids),
     supabase.from("pitches").select("*").in("offer_id", ids),
     supabase.from("segment_pitches").select("*").in("offer_id", ids),
     supabase.from("pitch_scores").select("*").in("offer_id", ids),
+    supabase.from("evaluations_scored").select("offer_id,segment_id,score,class_code").eq("bu_id", buId),
   ]);
   const key = (s: string, o: string) => `${s}|${o}`;
   const index = <T,>(rows: unknown) => new Map(((rows ?? []) as (T & { segment_id: string; offer_id: string })[]).map((r) => [key(r.segment_id, r.offer_id), r as T]));
   const bu = index<PitchData>(buR.data), seg = index<PitchData>(segR.data), scores = index<PitchScoreRow>(scoreR.data);
+  const evals = index<{ score: number | null; class_code: string | null }>(evalR.data);
   const names = new Map(((offersR.data ?? []) as { id: string; name: string }[]).map((o) => [o.id, o.name]));
   const pitches = pairs.flatMap((p) => {
     const segment = segments.find((s) => s.id === p.segment_id);
@@ -70,9 +78,10 @@ export async function loadBuFocus(supabase: SupabaseClient, buId: string, segmen
     return [{
       segmentId: p.segment_id, offerId: p.offer_id, offerName, segmentName: segment.name, segmentVersion, buVersion, final: p.segment_final,
       score: toPitchScore(scores.get(k), effectivePitch(buVersion, segmentVersion).pitch),
+      offerScore: evals.get(k)?.score ?? null, offerClass: evals.get(k)?.class_code ?? null,
     }];
   });
-  return { pitches: sortFocus(pitches), error: !!(offersR.error || segR.error) };
+  return { pitches: sortFocus(pitches), error: !!(offersR.error || segR.error || evalR.error) };
 }
 
 /** O que vai para o PDF: um pitch (oferta e segmento, de qualquer lista) ou a lista da aba inteira. */

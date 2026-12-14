@@ -76,11 +76,11 @@ export default async function PrintPitchesPage({ params, searchParams }: Props) 
               <h1 className="mb-1 text-3xl">Pitches {list} · {bu.name}</h1>
               <p className="mb-4 text-sm text-(--ink-2)">{pitches.length} {pitches.length === 1 ? "pitch" : "pitches"}. É o texto que o vendedor vê em cada segmento.</p>
               <table className="w-full border-collapse text-[12.5px]">
-                <thead><tr className="border-b-2 border-(--forest) text-left text-[11px] uppercase tracking-wider text-(--ink-3)"><th className="py-1.5 pr-2">Oferta</th><th className="pr-2">Segmento</th><th className="pr-2">Situação</th><th className="text-right">Nota</th></tr></thead>
+                <thead><tr className="border-b-2 border-(--forest) text-left text-[11px] uppercase tracking-wider text-(--ink-3)"><th className="py-1.5 pr-2">Oferta</th><th className="pr-2">Segmento</th><th className="pr-2">Situação</th><th className="pr-2 text-right">Oferta</th><th className="text-right">Pitch</th></tr></thead>
                 <tbody>
                   {pitches.map((p) => (
                     <tr key={`${p.segmentId}:${p.offerId}`} className="break-inside-avoid border-b border-(--line) align-top">
-                      <td className="py-1.5 pr-2">{p.offerName}</td><td className="pr-2">{p.segmentName}</td><td className="pr-2">{FOCUS_STATUS[focusStatus(p)].label}</td><td className="text-right tabular-nums">{p.score ? scoreTotal(p.score.levels) : "–"}</td>
+                      <td className="py-1.5 pr-2">{p.offerName}</td><td className="pr-2">{p.segmentName}</td><td className="pr-2">{FOCUS_STATUS[focusStatus(p)].label}</td><td className="pr-2 text-right font-semibold tabular-nums">{p.offerScore ?? "–"}</td><td className="text-right tabular-nums">{p.score ? scoreTotal(p.score.levels) : "–"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -92,7 +92,7 @@ export default async function PrintPitchesPage({ params, searchParams }: Props) 
             const pitch = effectivePitch(p.buVersion, p.segmentVersion).pitch;
             return (
               <article key={`${p.segmentId}:${p.offerId}`} className={single ? "" : "break-before-page pt-8 print:pt-0"}>
-                <div className="eyebrow">{bu.name} · {p.segmentName} · {list}{single ? ` · ${today} · uso interno` : ""}</div>
+                <div className="eyebrow">{bu.name} · {p.segmentName} · {list}{p.offerScore != null ? ` · nota da oferta ${p.offerScore}` : ""}{single ? ` · ${today} · uso interno` : ""}</div>
                 <h2 className="mb-2 text-3xl">{p.offerName}</h2>
                 {(pitch?.descricao ?? "").trim() && <p className="mb-4 text-[15px] leading-relaxed text-(--ink-2)">{pitch!.descricao}</p>}
                 <Score p={p} reasons={single} />

@@ -51,7 +51,7 @@ export default async function FocusPitchesPage({ params, searchParams }: { param
           </EmptyState>
         </div>
       ) : (
-        <FocusList code={bu.code} pitches={pitches} listName={tab === "apoio" ? "Apoio" : "Foco"} />
+        <FocusList code={bu.code} pitches={pitches} bands={config.bands} listName={tab === "apoio" ? "Apoio" : "Foco"} />
       )}
     </div>
   );
