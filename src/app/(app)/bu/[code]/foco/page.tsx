@@ -26,7 +26,12 @@ export default async function FocusPitchesPage({ params, searchParams }: { param
       <PageHeader
         title={<>Pitches Foco <span className="font-normal text-(--ink-3)">· {bu.name}</span></>}
         subtitle="Este é o texto que o vendedor vê em cada segmento. O que você alterar vale na hora."
-        actions={<Link href={`/bu/${bu.code}`} className="btn"><Icon name="arrow_back" size={18} />Voltar à BU</Link>}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            {pitches.length > 0 && <a href={`/bu/${bu.code}/foco/export?aba=${tab}`} className="btn"><Icon name="download" size={18} />Exportar Excel</a>}
+            <Link href={`/bu/${bu.code}`} className="btn"><Icon name="arrow_back" size={18} />Voltar à BU</Link>
+          </div>
+        }
       />
       <Tabs
         current={tab}

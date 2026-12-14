@@ -29,7 +29,9 @@ export function PitchForm({ offerId, segmentId, offerName, segmentName, classLab
   mode?: "head" | "lider";
   /** como salvar; o padrão grava o pitch do head */
   save?: (values: PitchValues) => Promise<SaveResult>;
-  backLabel?: string; banner?: React.ReactNode; readOnlyText?: string;
+  backLabel?: string; readOnlyText?: string;
+  /** conteúdo acima da ficha; como função, recebe o "salvar agora" para quem precisa do texto já gravado */
+  banner?: React.ReactNode | ((saveNow: () => Promise<void>) => React.ReactNode);
 }) {
   const lider = mode === "lider";
   const [v, setV] = useState<PitchValues>(initial);
@@ -71,7 +73,7 @@ export function PitchForm({ offerId, segmentId, offerName, segmentName, classLab
         <SaveIndicator status={status} onRetry={() => void saveNow()} />
       </div>
       {readOnly && <Notice tone="warn">{readOnlyText ?? (lider ? "Somente leitura: a versão final do segmento está travada." : "Somente leitura: período fechado ou envio concluído.")}</Notice>}
-      {banner}
+      {typeof banner === "function" ? banner(saveNow) : banner}
       {!lider && (
         <p className="text-sm text-(--ink-2)">
           Campos com <span className="text-(--danger)">*</span> são obrigatórios para enviar: esta oferta está em prioridade alta ou potencial neste segmento. Cada oferta tem o seu pitch em cada segmento.

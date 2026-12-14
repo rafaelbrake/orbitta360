@@ -3,7 +3,7 @@ import { effectivePitch, type PitchData } from "@/lib/book";
 import { loadSegmentLeaders } from "@/lib/data";
 import { DIRECTORS_ENABLED, PITCH_EVALUATOR_ENABLED } from "@/lib/features";
 import { evaluatePitch } from "@/lib/pitch-evaluator";
-import { reevaluate } from "@/lib/pitch-reevaluate";
+import { canReevaluate, reevaluate } from "@/lib/pitch-reevaluate";
 import type { PitchScoreRow } from "@/lib/pitch-score-hash";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -18,7 +18,7 @@ const isUuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f-]
 const fail = (status: number, error: string) => NextResponse.json({ ok: false, error }, { status });
 
 export async function POST(request: NextRequest) {
-  if (!DIRECTORS_ENABLED || !PITCH_EVALUATOR_ENABLED) return fail(404, "A reavaliação não está ligada.");
+  if (!PITCH_EVALUATOR_ENABLED) return fail(404, "A reavaliação não está ligada.");
   // só aceita pedidos feitos pelas próprias telas do sistema
   const origin = request.headers.get("origin");
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
@@ -33,7 +33,10 @@ export async function POST(request: NextRequest) {
   if (!user) return fail(401, "Sessão expirada. Entre de novo.");
   const { data: profile } = await supabase.from("profiles").select("role,active").eq("id", user.id).single<{ role: string; active: boolean }>();
   const isLeader = ((await loadSegmentLeaders(supabase)).get(segmentId) ?? []).includes(user.id);
-  if (!profile?.active || (profile.role !== "admin" && !isLeader)) return fail(403, "Só a Diretoria e o líder do segmento podem reavaliar.");
+  // o banco responde se a oferta é de uma BU deste head
+  const isOfferHead = profile?.role === "head" && (await supabase.rpc("is_offer_head", { p_offer: offerId })).data === true;
+  const allowed = canReevaluate({ active: !!profile?.active, role: profile?.role ?? "", isOfferHead, isSegmentLeader: isLeader, directorsEnabled: DIRECTORS_ENABLED });
+  if (!allowed) return fail(403, "Só a Diretoria, o head da BU e o líder do segmento podem reavaliar.");
 
   const result = await reevaluate({
     loadPitch: async () => {

@@ -12,6 +12,10 @@ export interface ReevaluateDeps {
   now?: () => Date;
 }
 
+/** Quem pode pedir a reavaliação: a Diretoria, o head nas ofertas da própria BU e o líder no segmento (com a área dos diretores ligada). */
+export const canReevaluate = (who: { active: boolean; role: string; isOfferHead: boolean; isSegmentLeader: boolean; directorsEnabled: boolean }): boolean =>
+  who.active && (who.role === "admin" || (who.role === "head" && who.isOfferHead) || (who.directorsEnabled && who.isSegmentLeader));
+
 export type ReevaluateResult =
   | { ok: true; score: PitchScore; previousTotal: number | null; unchanged: boolean }
   | { ok: false; status: number; error: string };

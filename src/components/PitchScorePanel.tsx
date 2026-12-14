@@ -9,7 +9,7 @@ function ReevaluateButton({ r, label }: { r: Reevaluation; label: string }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
       <button type="button" className="btn btn-primary" disabled={r.busy} onClick={r.run}>{r.busy ? "Avaliando…" : label}</button>
-      {r.busy && <span className="text-sm text-(--ink-3)" role="status">Pode levar até um minuto. Dá para seguir a conversa.</span>}
+      {r.busy && <span className="text-sm text-(--ink-3)" role="status">Pode levar até um minuto. Dá para continuar usando a tela.</span>}
       {r.error && <span className="text-sm text-(--danger)" role="alert">{r.error}</span>}
     </div>
   );
