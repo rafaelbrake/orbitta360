@@ -23,6 +23,7 @@ export function FocusList({ code, pitches, listName = "Foco" }: { code: string; 
       <p className="text-sm text-(--ink-2)">
         <strong>{pitches.length}</strong> {pitches.length === 1 ? "pitch" : "pitches"} em {listName} · <strong>{todo}</strong> a revisar · <strong>{changed}</strong> já {changed === 1 ? "alterado" : "alterados"} · <strong>{done}</strong> {done === 1 ? "pronto" : "prontos"}
       </p>
+      <p className="text-sm text-(--ink-3)">Revise de cima para baixo: da maior para a menor nota. Sem nota vem depois; os prontos ficam no fim.</p>
       <ul className="space-y-2">
         {pitches.map((p) => {
           const status = focusStatus(p);

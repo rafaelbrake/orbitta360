@@ -26,8 +26,11 @@ describe("pitches Foco da BU", () => {
     expect(focusStatus(item("g", { segmentVersion: null, buVersion: text, score: score(3) }))).toBe("pronto");
   });
 
-  it("o que falta vem primeiro", () => {
-    const list = [item("pronto", { score: score(3) }), item("alterado", { score: score(1, { stale: true }) }), item("refazer", { score: score(1) }), item("sem", { segmentVersion: null })];
-    expect(sortFocus(list).map((p) => p.offerName)).toEqual(["sem", "refazer", "alterado", "pronto"]);
+  it("a maior nota vem primeiro; sem nota depois; o que está pronto por último", () => {
+    const list = [
+      item("pronto", { score: score(3) }), item("baixa", { score: score(1) }), item("sem pitch", { segmentVersion: null }), item("sem nota", {}),
+      item("media", { score: score(2, { stale: true }) }), item("com alerta", { score: score(3, { alerts: [{ tipo: "numero", texto: "x" }] }) }),
+    ];
+    expect(sortFocus(list).map((p) => p.offerName)).toEqual(["com alerta", "media", "baixa", "sem pitch", "sem nota", "pronto"]);
   });
 });

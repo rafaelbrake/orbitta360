@@ -32,12 +32,13 @@ export function focusStatus(p: Pick<FocusPitch, "segmentVersion" | "buVersion" |
   return scoreBand(scoreTotal(p.score.levels), p.score.alerts);
 }
 
-/** O que falta primeiro: sem pitch, refazer, ajustar (menor nota antes); depois os já mexidos e os prontos. */
+/** Ordem de revisão: da maior para a menor nota. Sem nota (ou sem pitch) vem depois; o que já está pronto, por último. */
 export function sortFocus(list: FocusPitch[]): FocusPitch[] {
   const order = Object.keys(FOCUS_STATUS) as FocusStatus[];
   const total = (p: FocusPitch) => (p.score ? scoreTotal(p.score.levels) : 0);
+  const group = (p: FocusPitch) => (focusStatus(p) === "pronto" ? 2 : p.score ? 0 : 1);
   return [...list].sort((a, b) =>
-    order.indexOf(focusStatus(a)) - order.indexOf(focusStatus(b)) || total(a) - total(b) || a.offerName.localeCompare(b.offerName, "pt-BR") || a.segmentName.localeCompare(b.segmentName, "pt-BR"));
+    group(a) - group(b) || total(b) - total(a) || order.indexOf(focusStatus(a)) - order.indexOf(focusStatus(b)) || a.offerName.localeCompare(b.offerName, "pt-BR") || a.segmentName.localeCompare(b.segmentName, "pt-BR"));
 }
 
 /** Foco: o que foi priorizado nas rodadas. Apoio: só o que também tem classificação Alta ou Potencial. */
