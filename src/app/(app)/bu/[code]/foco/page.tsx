@@ -29,6 +29,7 @@ export default async function FocusPitchesPage({ params, searchParams }: { param
         actions={
           <div className="flex flex-wrap gap-2">
             {pitches.length > 0 && <Link href={`/imprimir/pitches/${bu.code}?aba=${tab}`} className="btn" prefetch={false}><Icon name="download" size={18} />Exportar PDF</Link>}
+            {profile.role === "admin" && <Link href="/admin/pitches" className="btn"><Icon name="list_alt" size={18} />Todas as BUs</Link>}
             <Link href={`/bu/${bu.code}`} className="btn"><Icon name="arrow_back" size={18} />Voltar à BU</Link>
           </div>
         }

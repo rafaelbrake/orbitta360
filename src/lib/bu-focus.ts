@@ -94,3 +94,15 @@ export function selectPrintPitches(foco: FocusPitch[], apoio: FocusPitch[], q: {
   }
   return q.aba === "apoio" ? { list: "Apoio", single: false, pitches: apoio } : { list: "Foco", single: false, pitches: foco };
 }
+
+export interface HeadEdit { pitch: FocusPitch; at: string; by: string }
+
+/** Pitches em que a última alteração do texto foi de um head da BU, do mais recente para o mais antigo. */
+export function headEdits(pitches: FocusPitch[], headIds: Set<string>): HeadEdit[] {
+  return pitches
+    .flatMap((pitch) => {
+      const v = pitch.segmentVersion as (PitchData & { updated_at?: string; updated_by?: string | null }) | null;
+      return v?.updated_at && v.updated_by && headIds.has(v.updated_by) ? [{ pitch, at: v.updated_at, by: v.updated_by }] : [];
+    })
+    .sort((a, b) => b.at.localeCompare(a.at));
+}

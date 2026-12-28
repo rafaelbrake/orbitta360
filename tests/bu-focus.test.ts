@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PitchData } from "../src/lib/book";
-import { focusStatus, sortFocus, type FocusPitch } from "../src/lib/bu-focus";
+import { focusStatus, headEdits, sortFocus, type FocusPitch } from "../src/lib/bu-focus";
 import type { PitchScore } from "../src/lib/pitch-score";
 
 const text = { dores: "dor", proposta_valor: "valor", pitch_abertura: "abertura" } as PitchData;
@@ -34,5 +34,18 @@ describe("pitches Foco da BU", () => {
       item("90 pitch bom", { offerScore: 90, score: score(3, { alerts: [{ tipo: "numero", texto: "x" }] }) }),
     ];
     expect(sortFocus(list).map((p) => p.offerName)).toEqual(["90 pitch bom", "80 sem pitch", "80 sem nota", "80 pitch ruim", "80 pitch médio", "oferta sem nota", "pronto de oferta 95"]);
+  });
+});
+
+describe("acompanhamento da revisão pelos administradores", () => {
+  const edited = (name: string, updated_by: string | null, updated_at: string) =>
+    item(name, { segmentVersion: { ...text, updated_by, updated_at } as PitchData });
+
+  it("lista só o que um head alterou por último, do mais recente para o mais antigo", () => {
+    const list = [
+      edited("antigo", "head", "2026-12-18T10:00:00Z"), edited("carga", null, "2026-12-27T10:00:00Z"),
+      edited("admin", "admin", "2026-12-26T10:00:00Z"), edited("recente", "head", "2026-12-22T10:00:00Z"), item("sem versão", { segmentVersion: null }),
+    ];
+    expect(headEdits(list, new Set(["head"])).map((e) => e.pitch.offerName)).toEqual(["recente", "antigo"]);
   });
 });
